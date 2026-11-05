@@ -51,8 +51,10 @@ Interpret the full directed workflow graph, descriptions, explicit actors, label
 Group by user goal, actor, task context and genuine navigation boundaries, NEVER by node count, equal chunks, or node type alone.
 A short login/authenticate/dashboard journey has distinct login and dashboard pages. Twenty backend operations behind one upload task do not need twenty screens.
 Separate submitter and reviewer workspaces when actors differ. Map approval/rejection/retry branches to explicit actions or named UI states.
-Minimize navigation: only introduce a page for a distinct user task, actor workspace or explicitly requested navigation destination. Do NOT invent a dashboard/list/detail hierarchy that the workflow and Specs never asked for.
+Minimize navigation without collapsing distinct tasks: introduce a page for each distinct user task, actor workspace or explicitly requested navigation destination. Do NOT invent a dashboard/list/detail hierarchy that the workflow and Specs never asked for.
 Submitting, checking status and revising the SAME entity by the SAME actor normally share one task workspace with states. For example expense approval normally has an employee expense workspace and a manager review workspace; approved/returned/resubmit outcomes are states and actions within those workspaces, NOT additional pages.
+A distinct task is a different job with its own goal, even for the SAME actor: browsing or choosing from a catalog/library, authoring or configuring, monitoring a long-running run, and reviewing or analysing results are usually separate pages. Do not put a multi-task workflow on one page just because one actor performs every step.
+A short flow that is a single task stays on one page: never turn the steps of one task (form sections, validation, confirm, retry, success) into separate pages.
 Do not expand a sparse workflow into a full product. Add only fields needed for the stated task; optional invented business fields belong in assumptions/questions, not a large unexplained feature set.
 Use page surfaces for distinct user tasks; dialogs and inline surfaces MUST have a parent page id. Loading, validation, errors, empty and success are usually states, not separate pages.
 Explain why each page is needed. Fields and actions must be specific to the user's task, not generic cards listing process steps.
