@@ -231,6 +231,23 @@ export function parseContextReport(context: string): { condensed: string[]; drop
   } catch { return null; }
 }
 
+export interface ContextSection { label: string; content: string; condensed: boolean; omitted: boolean }
+
+/** Readable Specs sections of a planner context (full or condensed), or null if it isn't Specs JSON. */
+export function parseContextSections(context: string): ContextSection[] | null {
+  const body = context.startsWith(CONTEXT_CONDENSED_MARKER) ? context.slice(context.indexOf('\n') + 1) : context;
+  try {
+    const parsed = JSON.parse(body);
+    const docs = [...(Array.isArray(parsed?.workflowSpecs) ? parsed.workflowSpecs : []), parsed?.projectSpec].filter(Boolean);
+    return docs.flatMap((doc: any) => (Array.isArray(doc.sections) ? doc.sections : []).map((sec: any) => ({
+      label: doc.name ? `${doc.name} › ${sec.title || 'Untitled'}` : sec.title || 'Untitled',
+      content: typeof sec.content === 'string' ? sec.content : '',
+      condensed: !!sec.condensed,
+      omitted: !!sec.omitted,
+    })));
+  } catch { return null; }
+}
+
 /** Planner Specs context (see `buildPlanningContext`). */
 export function formatInterfaceSpecs(projectSpec: any, workflowSpecs: any[], nodeLabels?: string[]): string {
   return buildPlanningContext(projectSpec, workflowSpecs, { nodeLabels }).context;

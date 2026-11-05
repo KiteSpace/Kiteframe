@@ -13,7 +13,7 @@ import {
   MAX_INTERFACE_PAGES,
   type InterfacePlan,
   type InterfaceSurface,
-  CONTEXT_EXCERPT_MARKER, parseContextReport,
+  CONTEXT_EXCERPT_MARKER, parseContextReport, parseContextSections,
 } from '@shared/interfacePlan';
 import { workflowToPlanningInput } from '@/lib/workflowInterfacePlan';
 import { SkeletonCard, UiGenerationShimmer } from './InterfaceProposalLoading';
@@ -141,6 +141,7 @@ export function InterfaceProposalReview({
   const [status, setStatus] = useRetainedAiState<'loading' | 'ready' | 'refining' | 'error'>(operationScope, 'status', 'loading');
   const [plan, setPlan] = useRetainedAiState<InterfacePlan | null>(operationScope, 'plan', null);
   const contextReport = useMemo(() => parseContextReport(plan?.workflow.context || context), [plan?.workflow.context, context]);
+  const contextSections = useMemo(() => contextReport ? parseContextSections(plan?.workflow.context || context) : null, [contextReport, plan?.workflow.context, context]);
   const [previews, setPreviews] = useRetainedAiState<ProposalPreview[]>(operationScope, 'previews', []);
   const [apiWarnings, setApiWarnings] = useRetainedAiState<string[]>(operationScope, 'warnings', []);
   const [error, setError] = useRetainedAiState(operationScope, 'error', '');
@@ -315,13 +316,13 @@ export function InterfaceProposalReview({
               <p className="font-semibold">Specs were condensed to fit the planning budget. Confirm details from these sections before generating.</p>
               {contextReport.condensed.length > 0 && <><p className="mt-2 font-medium">Condensed</p><ul className="list-disc pl-4">{contextReport.condensed.map((name) => <li key={name}>{name}</li>)}</ul></>}
               {contextReport.dropped.length > 0 && <><p className="mt-2 font-medium">Headings only</p><ul className="list-disc pl-4">{contextReport.dropped.map((name) => <li key={name}>{name}</li>)}</ul></>}
-              <details className="mt-2"><summary className="cursor-pointer select-none">Inspect the context sent</summary><pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-sans">{plan?.workflow.context || context}</pre></details>
+              {!!contextSections?.length && <details className="mt-2"><summary className="cursor-pointer select-none">Show the Specs sent to Claude</summary><div className="mt-2 max-h-48 space-y-2 overflow-auto">{contextSections.map((section, index) => <div key={`${section.label}-${index}`}><p className="font-medium">{section.label}{section.condensed ? ' · condensed' : section.omitted ? ' · heading only' : ''}</p>{section.content && <p className="whitespace-pre-wrap opacity-80">{section.content}</p>}</div>)}</div></details>}
             </section>}
             {(plan?.workflow.context || context).startsWith(CONTEXT_EXCERPT_MARKER) && <section role="note" aria-label="Specs context excerpt warning" className="mb-4 rounded-lg border border-amber-300/70 bg-amber-50/70 p-3 text-xs text-amber-950 dark:bg-amber-950/20 dark:text-amber-100">
               <p className="font-semibold">Specs context was excerpted to fit the planning budget. Missing details may affect coverage; assumptions are not verified requirements.</p>
               <details className="mt-2"><summary className="cursor-pointer select-none">Inspect the context excerpt sent</summary><pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-sans">{plan?.workflow.context || context}</pre></details>
             </section>}
-            {(generationFeedback.length > 0 || apiWarnings.length > 0 || inspectInterfacePlan(plan).warnings.length > 0) && <section aria-label="Coverage warnings" className="mb-4 rounded-lg border border-amber-300/70 bg-amber-50/70 p-3 text-xs text-amber-950 dark:bg-amber-950/20 dark:text-amber-100"><h2 className="mb-1 font-semibold">Review notes</h2><ul className="list-disc space-y-1 pl-4">{[...generationFeedback, ...apiWarnings, ...inspectInterfacePlan(plan).warnings].map((warning, index) => <li key={`${warning}-${index}`}>{warning}</li>)}</ul></section>}
+            {(generationFeedback.length > 0 || apiWarnings.length > 0 || inspectInterfacePlan(plan).warnings.length > 0) && <section aria-label="Coverage warnings" className="mb-4 rounded-lg border border-amber-300/70 bg-amber-50/70 p-3 text-xs text-amber-950 dark:bg-amber-950/20 dark:text-amber-100"><h2 className="mb-1 font-semibold">Review notes</h2><ul className="list-disc space-y-1 pl-4">{Array.from(new Set([...generationFeedback, ...apiWarnings, ...inspectInterfacePlan(plan).warnings])).map((warning) => <li key={warning}>{warning}</li>)}</ul></section>}
             <TabsContent value="analysis" className="mt-0">
               <AnalysisSection title="Proposal Summary" disabled={status !== 'ready'} onDiscuss={() => addSectionToChat('Proposal Summary', plan.summary)}>
                 <p className="mt-1 text-sm text-muted-foreground">{plan.summary}</p>
