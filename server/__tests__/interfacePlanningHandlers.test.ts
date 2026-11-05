@@ -69,6 +69,25 @@ describe('planner rejections before any Claude call', () => {
     expect(seen[0].rejectedBeforeCall).toBe(true);
   });
 
+  it('keeps the charge when Specs summaries called Claude and the workflow is then too large', async () => {
+    const model = vi.fn(); const seen: any[] = [];
+    const loader = vi.fn(async (_id: string, req: any) => {
+      req.aiBilling.attempted = true; req.aiBilling.completed = true;
+      return 's'.repeat(11_900);
+    });
+    const handlers = createInterfacePlanningHandlers(model, loader);
+    const app = express();
+    app.use(express.json({ limit: '1mb' }));
+    app.use((req: any, _res, next) => { req.aiBilling = { attempted: false, completed: false }; seen.push(req.aiBilling); next(); });
+    app.post('/proposal', handlers.proposal);
+    const response = await request(app).post('/proposal').send({ workflow: bigWorkflow(30, 'x'.repeat(1000)), sourceProjectId: 'owned-project' });
+    expect(response.status).toBe(422);
+    expect(response.body.error).toMatch(/^The workflow plus Specs is [\d,]+ characters; the maximum is 40,000\./);
+    expect(loader).toHaveBeenCalledTimes(1);
+    expect(model).not.toHaveBeenCalled();
+    expect(seen[0].rejectedBeforeCall).toBeUndefined();
+  });
+
   it('does not mark a planner failure after Claude replied for refund', async () => {
     const seen: any[] = [];
     const model = vi.fn(async () => { seen[0].attempted = true; seen[0].completed = true; return 'not json'; });

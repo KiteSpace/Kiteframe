@@ -3235,14 +3235,15 @@ Only include screens that need changes. "modify" requires both description and d
           clearTimeout(timeout);
         }
       } catch (fetchErr: any) {
+        // Stays charged: the server already did the fetch, so a free retry would let anyone make it fetch slow or huge URLs.
         if (fetchErr.name === 'AbortError') {
-          return rejectBeforeAi(req, res, 422, { error: 'Request timed out fetching the image URL' });
+          return res.status(422).json({ error: 'Request timed out fetching the image URL' });
         }
         const msg = fetchErr.message || '';
         if (msg.includes('private') || msg.includes('reserved') || msg.includes('resolve')) {
-          return rejectBeforeAi(req, res, 422, { error: 'That URL is not publicly accessible' });
+          return res.status(422).json({ error: 'That URL is not publicly accessible' });
         }
-        return rejectBeforeAi(req, res, 422, { error: msg || 'Could not fetch the image. Check the URL is publicly accessible.' });
+        return res.status(422).json({ error: msg || 'Could not fetch the image. Check the URL is publicly accessible.' });
       }
 
       const imageBase64 = imageBuffer.toString('base64');
