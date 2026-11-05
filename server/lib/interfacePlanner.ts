@@ -1,5 +1,5 @@
 import {
-  interfacePlanSchema, inspectInterfacePlan, planningWorkflowSchema,
+  interfacePlanSchema, inspectInterfacePlan, planningWorkflowSchema, planningWorkflowLimitError, planningRefineLimitError,
   type InterfacePlan, type PlanningWorkflow,
 } from '@shared/interfacePlan';
 import { runDesignModel, type RunDesignModelResult } from './designModel';
@@ -12,6 +12,14 @@ export class InterfacePlanningTimeoutError extends Error {
   constructor() {
     super('The UI proposal took too long to generate. Please retry. If this keeps happening, split the workflow into smaller tasks.');
     this.name = 'InterfacePlanningTimeoutError';
+  }
+}
+
+/** The request broke a validation or size limit before any model call. */
+export class PlanningInputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PlanningInputError';
   }
 }
 
@@ -62,13 +70,14 @@ Every workflow node must be represented by a surface, a state, or backgroundStep
 Roles/fields/business rules not explicit in workflow or Specs are provisional: mark origin inferred, add an assumption, and ask a focused question when ambiguity affects the design. "User (assumed)" is better than inventing a stakeholder.
 Existing Specs are context; the current graph and user's explicit refinements take precedence if they conflict. Explain conflicts as assumptions.
 Use up to 16 total surfaces. Do not silently drop tasks to satisfy the six-page GENERATION limit; the user selects pages later. If needed group genuinely related tasks and explain the tradeoff.
+Rank every PAGE: "priority" is "core" for the main happy path the workflow exists for, "supporting" for tasks that serve it (libraries, setup, history, settings) and "edge" for rarely used destinations such as admin, audit or archive pages; "priorityReason" is one short sentence saying why. List core pages first in happy-path order, then supporting, then edge. Only the first six pages by priority are preselected for generation. Dialogs and inline surfaces omit priority. Ranking never changes how many pages you plan: a single-task flow is still ONE page, and its confirmation, success and error screens stay states of that page, not extra pages. Failure, exit, retry and completion steps are always states of the page where they happen, never pages of their own.
 During refinement preserve unchanged surface IDs, source references and full requirements. Add new pages requested by the user with new stable IDs, origin user and nodeIds [] if appropriate. Do not assign unrelated workflow nodes merely to satisfy a source requirement.
 Keep the JSON concise: goals, descriptions, rationale and state descriptions should each be one short sentence. Avoid repeating fields/actions in the same workspace or adding explanatory prose outside the JSON. Preserve all source mappings and necessary requirements.
 Return ONLY a JSON object, no markdown. Omit workflow (the server supplies the immutable source).
 Exact shape (all arrays must be present; parentScreenId and targetScreenId use "" when not applicable):
 {
  "version":1,"summary":"What this interface lets people accomplish",
- "screens":[{"id":"upload","name":"Upload document","kind":"page","parentScreenId":"","actor":"Submitter","goal":"Submit a document for review","description":"Task-specific screen requirements","rationale":"Why this is a separate task context","nodeIds":["source-id"],"origin":"workflow","selected":true,
+ "screens":[{"id":"upload","name":"Upload document","kind":"page","parentScreenId":"","actor":"Submitter","goal":"Submit a document for review","description":"Task-specific screen requirements","rationale":"Why this is a separate task context","nodeIds":["source-id"],"origin":"workflow","selected":true,"priority":"core","priorityReason":"The submitter's main task",
  "dataRequirements":[{"label":"Document","kind":"input","required":true,"origin":"workflow"}],
  "actions":[{"label":"Submit for review","targetScreenId":"","edgeIds":["source-edge-id"],"origin":"workflow"}],
  "states":[{"name":"Upload failed","kind":"error","description":"Show the failure and allow retry","nodeIds":[],"edgeIds":[]}]}],
@@ -78,16 +87,15 @@ Exact shape (all arrays must be present; parentScreenId and targetScreenId use "
 Allowed kind: page/dialog/inline. State kind: loading/success/error/empty/validation. Data kind: input/display. Origin: workflow/spec/inferred/user.`;
 
 export function assertPlanningWorkflow(workflow: PlanningWorkflow) {
+  const limit = planningWorkflowLimitError(workflow);
+  if (limit) throw new PlanningInputError(limit);
   planningWorkflowSchema.parse(workflow);
   const ids = new Set(workflow.nodes.map(n => n.id));
-  if (ids.size !== workflow.nodes.length) throw new Error('Workflow node identifiers must be unique.');
+  if (ids.size !== workflow.nodes.length) throw new PlanningInputError('Workflow node identifiers must be unique.');
   const edgeIds = new Set(workflow.edges.map(e => e.id));
-  if (edgeIds.size !== workflow.edges.length) throw new Error('Workflow transition identifiers must be unique.');
+  if (edgeIds.size !== workflow.edges.length) throw new PlanningInputError('Workflow transition identifiers must be unique.');
   if (workflow.edges.some(e => !ids.has(e.source) || !ids.has(e.target))) {
-    throw new Error('A workflow connection references a missing step. Repair the workflow before planning screens.');
-  }
-  if (JSON.stringify(workflow).length > 40000) {
-    throw new Error('This workflow context is too large to interpret in one request. Shorten descriptions or split the workflow.');
+    throw new PlanningInputError('A workflow connection references a missing step. Repair the workflow before planning screens.');
   }
 }
 
@@ -100,7 +108,8 @@ export async function interpretWorkflow(
   const input = options.previousPlan
     ? JSON.stringify({ approvedPlan: options.previousPlan, userRequest: options.userMessage })
     : JSON.stringify({ workflow });
-  if (input.length > 48000) throw new Error('The plan is too large to refine in one request. Shorten requirements or workflow descriptions.');
+  const refineLimit = options.previousPlan ? planningRefineLimitError(options.previousPlan, options.userMessage ?? '') : null;
+  if (refineLimit) throw new PlanningInputError(refineLimit);
   let feedback = '';
   // At most one corrective attempt. No per-screen fan-out or unbounded repair.
   for (let attempt = 0; attempt < 2; attempt++) {

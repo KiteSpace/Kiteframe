@@ -9,7 +9,7 @@ import { createInterfacePlanningHandlers } from "./interfacePlanningHandlers";
 import { interfacePlanSchema, buildApprovedInterfacePrompt, inspectGeneratedInterface, formatInterfaceSpecs, buildPlanningContextWithSummaries, pageBriefSchema, MAX_INTERFACE_PAGES } from "@shared/interfacePlan";
 import { mergePageStates } from "./lib/mergePageStates";
 import { createMergePagesHandler } from "./lib/mergePagesRoute";
-import { anthropicFetch } from "./aiBillingContext";
+import { anthropicFetch, rejectBeforeAi } from "./aiBillingContext";
 import { createSpecSummaryCaches } from "./lib/specSummaryCache";
 import { extractSharePanelDocs } from "@shared/panelDocs";
 import {
@@ -2546,7 +2546,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
       const parsed = schema.safeParse(req.body);
       if (!parsed.success) {
-        return res.status(400).json({ error: 'Invalid request', details: parsed.error.issues });
+        return rejectBeforeAi(req, res, 400, { error: 'Invalid request', details: parsed.error.issues });
       }
       const { workflowName, screens } = parsed.data;
       const safeWorkflowName = (workflowName || 'App').replace(/[\x00-\x1F\x7F]/g, '').trim().slice(0, 100);
@@ -2648,7 +2648,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
       const parsed = schema.safeParse(req.body);
       if (!parsed.success) {
-        return res.status(400).json({ error: 'Invalid request', details: parsed.error.issues });
+        return rejectBeforeAi(req, res, 400, { error: 'Invalid request', details: parsed.error.issues });
       }
       const { workflowName, screens, userMessage } = parsed.data;
       const safeWorkflowName = (workflowName || 'App').replace(/[\x00-\x1F\x7F]/g, '').trim().slice(0, 100);
@@ -2856,12 +2856,12 @@ Only include screens that need changes. "modify" requires both description and d
       if (!parsed.success) {
         const firstIssue = parsed.error.issues[0];
         const field = firstIssue?.path.join('.') || 'request';
-        return res.status(400).json({ error: `Invalid ${field}: ${firstIssue?.message ?? 'validation failed'}` });
+        return rejectBeforeAi(req, res, 400, { error: `Invalid ${field}: ${firstIssue?.message ?? 'validation failed'}` });
       }
       const { prompt, interfacePlan, pageBrief, currentCraftState, targetArtboardLabel, source, selectedElement, conversationHistory, newScreen } = parsed.data;
       const isWorkflowGeneration = source === 'workflow';
       if (interfacePlan && (!isWorkflowGeneration || currentCraftState || newScreen)) {
-        return res.status(400).json({ error: 'An approved interface plan creates a new workflow design, not an edit of an existing canvas.' });
+        return rejectBeforeAi(req, res, 400, { error: 'An approved interface plan creates a new workflow design, not an edit of an existing canvas.' });
       }
 
       // Build a context-aware user message. Include the FULL current canvas state so the
@@ -2871,7 +2871,7 @@ Only include screens that need changes. "modify" requires both description and d
       try {
         userMessage = interfacePlan ? buildApprovedInterfacePrompt(interfacePlan, pageBrief) : prompt;
       } catch (error) {
-        return res.status(422).json({ error: error instanceof Error ? error.message : 'Invalid approved interface plan.' });
+        return rejectBeforeAi(req, res, 422, { error: error instanceof Error ? error.message : 'Invalid approved interface plan.' });
       }
       if (currentCraftState && currentCraftState.trim().length > 2) {
         userMessage += `\n\n<CURRENT_CANVAS>\n${currentCraftState}\n</CURRENT_CANVAS>`;
@@ -3027,7 +3027,7 @@ Only include screens that need changes. "modify" requires both description and d
       if (!parsed.success) {
         const msg = parsed.error.issues[0]?.message ?? 'Invalid request';
         console.log(`[design-from-image] validation failed: ${msg} (issues: ${JSON.stringify(parsed.error.issues.map(i => ({ path: i.path, msg: i.message })))})`);
-        return res.status(400).json({ error: msg });
+        return rejectBeforeAi(req, res, 400, { error: msg });
       }
       const { imageBase64, mimeType, frameLabel, currentCraftState } = parsed.data;
 
@@ -3120,7 +3120,7 @@ Only include screens that need changes. "modify" requires both description and d
       const parsed = schema.safeParse(req.body);
       if (!parsed.success) {
         const msg = parsed.error.issues[0]?.message ?? 'Invalid request';
-        return res.status(400).json({ error: msg });
+        return rejectBeforeAi(req, res, 400, { error: msg });
       }
       const { imageBase64, mimeType, prompt, currentCraftState, targetArtboardLabel, selectedElement } = parsed.data;
 
@@ -3208,7 +3208,7 @@ Only include screens that need changes. "modify" requires both description and d
       });
       const parsed = schema.safeParse(req.body);
       if (!parsed.success) {
-        return res.status(400).json({ error: 'Invalid request: ' + parsed.error.issues[0]?.message });
+        return rejectBeforeAi(req, res, 400, { error: 'Invalid request: ' + parsed.error.issues[0]?.message });
       }
       const { imageUrl: rawUrl, frameLabel, currentCraftState } = parsed.data;
 
@@ -3216,10 +3216,10 @@ Only include screens that need changes. "modify" requires both description and d
       try {
         parsedRawUrl = new URL(rawUrl);
       } catch {
-        return res.status(400).json({ error: 'Invalid URL' });
+        return rejectBeforeAi(req, res, 400, { error: 'Invalid URL' });
       }
       if (!['http:', 'https:'].includes(parsedRawUrl.protocol)) {
-        return res.status(400).json({ error: 'Only http and https URLs are supported' });
+        return rejectBeforeAi(req, res, 400, { error: 'Only http and https URLs are supported' });
       }
 
       let imageBuffer: Buffer;
@@ -3236,13 +3236,13 @@ Only include screens that need changes. "modify" requires both description and d
         }
       } catch (fetchErr: any) {
         if (fetchErr.name === 'AbortError') {
-          return res.status(422).json({ error: 'Request timed out fetching the image URL' });
+          return rejectBeforeAi(req, res, 422, { error: 'Request timed out fetching the image URL' });
         }
         const msg = fetchErr.message || '';
         if (msg.includes('private') || msg.includes('reserved') || msg.includes('resolve')) {
-          return res.status(422).json({ error: 'That URL is not publicly accessible' });
+          return rejectBeforeAi(req, res, 422, { error: 'That URL is not publicly accessible' });
         }
-        return res.status(422).json({ error: msg || 'Could not fetch the image. Check the URL is publicly accessible.' });
+        return rejectBeforeAi(req, res, 422, { error: msg || 'Could not fetch the image. Check the URL is publicly accessible.' });
       }
 
       const imageBase64 = imageBuffer.toString('base64');
@@ -3323,7 +3323,7 @@ Only include screens that need changes. "modify" requires both description and d
       });
       const parsed = schema.safeParse(req.body);
       if (!parsed.success) {
-        return res.status(400).json({ error: 'Invalid request: ' + parsed.error.issues[0]?.message });
+        return rejectBeforeAi(req, res, 400, { error: 'Invalid request: ' + parsed.error.issues[0]?.message });
       }
       const { fileKey, frameIds, patToken, currentCraftState } = parsed.data;
 

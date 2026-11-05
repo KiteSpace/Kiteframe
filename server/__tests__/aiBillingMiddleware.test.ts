@@ -25,7 +25,7 @@ vi.mock('../creditService', () => ({
   getCreditCost: () => 1,
 }));
 
-import { anthropicFetch } from '../aiBillingContext';
+import { anthropicFetch, rejectBeforeAi } from '../aiBillingContext';
 import { requireCredits } from '../middleware/creditCheck';
 
 // Same order as /api/ai/analyze-workflow-image: credits are taken before the upload middleware runs.
@@ -35,6 +35,12 @@ app.post('/analyze', requireCredits, multer({ storage: multer.memoryStorage() })
   const response = await anthropicFetch(req, { method: 'POST', body: '{}' });
   if (!response.ok) { res.status(502).json({ error: 'AI service error' }); return; }
   res.status(req.body.reject ? 422 : 200).json({ ok: true });
+});
+
+// Same order as the planner and design routes: credits first, then request validation.
+app.post('/validate', requireCredits, express.json(), async (req: any, res) => {
+  if (req.body.callFirst) await anthropicFetch(req, { method: 'POST', body: '{}' });
+  rejectBeforeAi(req, res, 400, { error: 'This workflow has 230 steps; the maximum is 200.' });
 });
 
 const post = (fields: Record<string, string> = {}) => {
@@ -54,6 +60,21 @@ describe('requireCredits → upload middleware → direct Anthropic call → ref
     await settle();
     expect(deductCreditAtomic).toHaveBeenCalledTimes(1);
     expect(refundCredit).toHaveBeenCalledWith('user:u1', 1, expect.any(Date), true, 5);
+  });
+
+  it('refunds a validation rejection made before any Claude call', async () => {
+    vi.stubGlobal('fetch', vi.fn());
+    expect((await request(app).post('/validate').send({})).status).toBe(400);
+    await settle();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(refundCredit).toHaveBeenCalledWith('user:u1', 1, expect.any(Date), true, 5);
+  });
+
+  it('keeps the charge for a rejection after Claude replied', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200 })));
+    expect((await request(app).post('/validate').send({ callFirst: true })).status).toBe(400);
+    await settle();
+    expect(refundCredit).not.toHaveBeenCalled();
   });
 
   it('keeps the charge when Claude replied and the route rejected the result', async () => {

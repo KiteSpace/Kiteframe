@@ -83,6 +83,31 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('InterfaceProposalView proposal review', () => {
+  it('preselects the six highest-priority pages and shows each page\'s reason', async () => {
+    const plan = makePlan(8);
+    plan.screens = plan.screens.map((page, index) => ({
+      ...page, selected: true,
+      priority: index === 0 ? 'edge' as const : 'core' as const,
+      priorityReason: index === 0 ? 'Rare admin page' : `Main path step ${index + 1}`,
+    }));
+    global.fetch = vi.fn().mockResolvedValue(previewResponse(plan)) as typeof fetch;
+    renderProposal();
+    await screen.findByText('Page 1');
+    for (const n of [2, 3, 4, 5, 6, 7]) expect(screen.getByRole('checkbox', { name: `Include Page ${n}` })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Include Page 1' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Include Page 8' })).not.toBeChecked();
+    expect(screen.getByText('Edge case')).toBeInTheDocument();
+    expect(screen.getByText(/Rare admin page/)).toBeInTheDocument();
+  });
+
+  it('names the limit and sends nothing when the workflow is too large', async () => {
+    global.fetch = vi.fn() as typeof fetch;
+    const many = Array.from({ length: 230 }, (_, i) => ({ id: `s${i}`, type: 'process', position: { x: 0, y: 0 }, data: { label: `Step ${i}` } })) as any;
+    renderProposal({ nodes: many, edges: [] });
+    expect(await screen.findByText(/This workflow has 230 steps; the maximum is 200\./)).toBeInTheDocument();
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
   it('defaults to mocks and keeps all analysis sections in the Analysis tab', async () => {
     global.fetch = vi.fn().mockResolvedValue(previewResponse()) as typeof fetch;
     renderProposal();

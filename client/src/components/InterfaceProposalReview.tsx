@@ -10,6 +10,9 @@ import {
   interfacePlanSchema,
   inspectInterfacePlan,
   selectInterfacePages,
+  defaultPageSelection,
+  rankPages,
+  planningRefineLimitError,
   MAX_INTERFACE_PAGES,
   type InterfacePlan,
   type InterfaceSurface,
@@ -26,6 +29,8 @@ const PAGE_STATUS_LABEL: Record<PageRun['status'], string> = {
 type ProposalPreview = { id: string; svgWireframe: string };
 type ChatMessage = { role: 'user' | 'assistant'; content: string };
 type DiscussionSection = { title: string; content: string };
+
+const PRIORITY_LABEL = { core: 'Core', supporting: 'Supporting', edge: 'Edge case' } as const;
 
 function AnalysisSection({ title, children, onDiscuss, disabled, warning = false }: {
   title: string; children: ReactNode; onDiscuss: () => void; disabled: boolean; warning?: boolean;
@@ -155,7 +160,7 @@ export function InterfaceProposalReview({
     try {
       return { workflow: workflowToPlanningInput(nodes, edges, workflowName || 'Workflow', workflowDescription, context), error: '' };
     } catch (err) {
-      return { workflow: null, error: `Workflow exceeds proposal size limits or is invalid. ${err instanceof Error ? err.message : 'Workflow cannot be validated.'}` };
+      return { workflow: null, error: err instanceof Error && !(err as { issues?: unknown }).issues ? err.message : 'This workflow is invalid and cannot be sent for a proposal.' };
     }
   }, [nodes, edges, workflowName, workflowDescription, context]);
 
@@ -176,9 +181,7 @@ export function InterfaceProposalReview({
       if (!response.ok) throw new Error(data?.error || `Proposal request failed (${response.status}).`);
       const result = readProposal(data);
       if (signal.aborted) return;
-      const pageIds = result.plan.screens.filter((surface) => surface.kind === 'page' && surface.selected).map((surface) => surface.id);
-      const initialSelection = pageIds.slice(0, MAX_INTERFACE_PAGES);
-      setPlan(selectInterfacePages(result.plan, initialSelection.length ? initialSelection : [result.plan.screens.find((surface) => surface.kind === 'page')!.id]));
+      setPlan(selectInterfacePages(result.plan, defaultPageSelection(result.plan)));
       setPreviews(result.previews);
       setApiWarnings(result.warnings);
       setMessages([{ role: 'assistant', content: result.aiMessage || `I've mapped ${result.plan.screens.filter((item) => item.kind === 'page').length} pages from the workflow. Inspect the reasoning, adjust selection, or refine the proposal in chat.` }]);
@@ -202,6 +205,11 @@ export function InterfaceProposalReview({
     const text = !retryText && discussionSections.length
       ? `${question}\n\nAnalysis sections selected for discussion:\n${discussionSections.map(section => `## ${section.title}\n${section.content}`).join('\n\n')}`
       : question;
+    const limit = planningRefineLimitError(plan, text);
+    if (limit) {
+      setError(limit);
+      return;
+    }
     const nextMessages = [...messages, { role: 'user' as const, content: text }];
     setInputValue('');
     setDiscussionSections([]);
@@ -224,7 +232,7 @@ export function InterfaceProposalReview({
         : surface) };
       const serverSelected = nextPlan.screens.filter((surface) => surface.kind === 'page' && surface.selected).map((surface) => surface.id);
       const previouslySelected = serverSelected.filter((id) => oldPages.get(id) === true);
-      const newlySelected = serverSelected.filter((id) => !oldPages.has(id));
+      const newlySelected = rankPages(nextPlan.screens.filter((surface) => surface.kind === 'page' && surface.selected && !oldPages.has(surface.id))).map((surface) => surface.id);
       const selectedIds = [...previouslySelected, ...newlySelected].slice(0, MAX_INTERFACE_PAGES);
       nextPlan = selectInterfacePages(nextPlan, selectedIds.length ? selectedIds : [nextPlan.screens.find((surface) => surface.kind === 'page')!.id]);
       setPlan(nextPlan);
@@ -339,7 +347,7 @@ export function InterfaceProposalReview({
             </TabsContent>
             <TabsContent value="mocks" className="mt-0">
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-              {plan.screens.filter((surface) => surface.kind === 'page').map((page) => {
+              {rankPages(plan.screens.filter((surface) => surface.kind === 'page')).map((page) => {
                 const preview = previews.find((item) => item.id === page.id);
                 const pageDisabled = !page.selected && selectedPages.length >= MAX_INTERFACE_PAGES;
                 return <article key={page.id} className={`rounded-xl border-2 bg-card p-3 transition-colors ${page.selected ? 'border-violet-500 shadow-sm' : 'border-border opacity-75'}`}>
@@ -348,7 +356,7 @@ export function InterfaceProposalReview({
                   </div>
                   <div className="flex items-start gap-2">
                     <Checkbox checked={page.selected} disabled={pageDisabled} onCheckedChange={() => togglePage(page.id)} className="mt-0.5 flex-shrink-0 data-[state=checked]:border-violet-600 data-[state=checked]:bg-violet-600" aria-label={`Include ${page.name}`} />
-                    <div className="min-w-0 flex-1"><h3 className="truncate text-xs font-semibold text-foreground">{page.name}</h3><p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{page.description}</p><p className="mt-1 text-[10px] text-muted-foreground">Actor: {page.actor} · {page.origin}</p></div>
+                    <div className="min-w-0 flex-1"><h3 className="truncate text-xs font-semibold text-foreground">{page.name}</h3><p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{page.description}</p><p className="mt-1 text-[10px] text-muted-foreground">Actor: {page.actor} · {page.origin}</p>{page.priority && <p className="mt-1 text-[10px] text-muted-foreground"><span className="font-medium text-foreground">{PRIORITY_LABEL[page.priority]}</span>{page.priorityReason ? ` · ${page.priorityReason}` : ''}</p>}</div>
                   </div>
                   <Details surface={page} plan={plan} />
                 </article>;

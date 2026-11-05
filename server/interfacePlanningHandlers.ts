@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { z } from 'zod';
-import { interfacePlanSchema, planningWorkflowSchema, type PlanningWorkflow } from '@shared/interfacePlan';
+import { interfacePlanSchema, planningWorkflowSchema, planningWorkflowLimitError, planningRefineLimitError, type PlanningWorkflow } from '@shared/interfacePlan';
+import { markRejectedBeforeAi, rejectBeforeAi } from './aiBillingContext';
 import { buildPlanPreviews, interpretWorkflow, InterfacePlanningTimeoutError, type PlannerModel } from './lib/interfacePlanner';
 import { createStageTimer } from './lib/stageTiming';
 
@@ -8,7 +9,9 @@ import { createStageTimer } from './lib/stageTiming';
 // Keep a bounded deadline, and stop provider work when its reader disconnects.
 export const INTERFACE_PLANNING_TIMEOUT_MS = 180_000;
 
-function planningFailure(res: Response, error: unknown, fallback: string) {
+function planningFailure(req: Request, res: Response, error: unknown, fallback: string) {
+  // Nothing reached Claude (size limit, invalid graph, Specs access): the credit is refunded.
+  markRejectedBeforeAi(req);
   if (res.destroyed) return;
   const timedOut = error instanceof InterfacePlanningTimeoutError ||
     (error instanceof Error && error.name === 'TimeoutError');
@@ -62,7 +65,9 @@ export function createInterfacePlanningHandlers(
     const parsed = z.object({
       workflow: planningWorkflowSchema, sourceProjectId: z.string().min(1).max(200).optional(),
     }).safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: 'Invalid workflow context. Include all steps, descriptions, and labeled connections within the supported limits.' });
+    if (!parsed.success) {
+      return rejectBeforeAi(req, res, 400, { error: planningWorkflowLimitError(req.body?.workflow) ?? 'Invalid workflow context. Include all steps, descriptions, and labeled connections within the supported limits.' });
+    }
     const timer = createStageTimer('interface_planning');
     try {
       if (!parsed.data.workflow.context && parsed.data.sourceProjectId && loadOwnedContext) {
@@ -75,14 +80,17 @@ export function createInterfacePlanningHandlers(
       timer.mark('previews');
       return res.json({ ...result, previews });
     } catch (error) {
-      return planningFailure(res, error, 'Could not interpret the workflow. Please retry.');
+      return planningFailure(req, res, error, 'Could not interpret the workflow. Please retry.');
     }
   };
   const refine = async (req: Request, res: Response) => {
     const parsed = z.object({
       plan: interfacePlanSchema, userMessage: z.string().min(1).max(4000),
     }).safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: 'Invalid refinement request. Keep your message under 4,000 characters.' });
+    if (!parsed.success) {
+      const message = typeof req.body?.userMessage === 'string' ? req.body.userMessage : '';
+      return rejectBeforeAi(req, res, 400, { error: planningRefineLimitError(req.body?.plan, message) ?? 'Invalid refinement request. Keep your message under 4,000 characters.' });
+    }
     const timer = createStageTimer('interface_planning_refine');
     try {
       const result = await planForReader(req, res, parsed.data.plan.workflow, timer, {
@@ -94,7 +102,7 @@ export function createInterfacePlanningHandlers(
         aiMessage: 'Updated the interface plan. Review the requirements and assumptions before generating.',
       });
     } catch (error) {
-      return planningFailure(res, error, 'Could not refine the plan. Please retry.');
+      return planningFailure(req, res, error, 'Could not refine the plan. Please retry.');
     }
   };
   return { proposal, refine };

@@ -24,6 +24,60 @@ const appWithModel = (model: ReturnType<typeof vi.fn>) => {
   return app;
 };
 
+const bigWorkflow = (nodes: number, description = '') => ({
+  name: 'Big', description: '', context: '',
+  nodes: Array.from({ length: nodes }, (_, i) => ({ id: `n${i}`, label: `Step ${i}`, description, type: 'process', actor: '' })),
+  edges: [],
+});
+const billedApp = (model: ReturnType<typeof vi.fn>, seen: any[]) => {
+  const handlers = createInterfacePlanningHandlers(model);
+  const app = express();
+  app.use(express.json({ limit: '1mb' }));
+  app.use((req: any, _res, next) => { req.aiBilling = { attempted: false, completed: false }; seen.push(req.aiBilling); next(); });
+  app.post('/proposal', handlers.proposal);
+  app.post('/refine', handlers.refine);
+  return app;
+};
+
+describe('planner rejections before any Claude call', () => {
+  it.each([
+    ['too many steps (Zod 400)', { workflow: bigWorkflow(230) }, 400, 'This workflow has 230 steps; the maximum is 200. Split it into smaller workflows.'],
+    ['workflow plus Specs over 40,000 (422)', { workflow: bigWorkflow(40, 'x'.repeat(1100)) }, 422, /^The workflow plus Specs is [\d,]+ characters; the maximum is 40,000\./],
+  ])('proposal: %s names the limit and is marked for refund', async (_name, body, status, message) => {
+    const model = vi.fn(); const seen: any[] = [];
+    const response = await request(billedApp(model, seen)).post('/proposal').send(body);
+    expect(response.status).toBe(status);
+    if (typeof message === 'string') expect(response.body.error).toBe(message); else expect(response.body.error).toMatch(message);
+    expect(model).not.toHaveBeenCalled();
+    expect(seen[0].rejectedBeforeCall).toBe(true);
+  });
+
+  it.each([
+    ['message over 4,000 (Zod 400)', () => ({ plan: interfacePlanningFixtures.short.plan, userMessage: 'm'.repeat(4001) }), 400, /^Your message is 4,001 characters; the maximum is 4,000\.$/],
+    ['plan plus message over 48,000 (422)', () => {
+      const base = interfacePlanningFixtures.short.plan;
+      const pad = (i: number) => ({ ...base.screens[0], id: `pad-${i}`, kind: 'page', parentScreenId: '', nodeIds: [], selected: false,
+        description: 'd'.repeat(1200), goal: 'g'.repeat(600), rationale: 'r'.repeat(600) });
+      return { plan: { ...base, workflow: bigWorkflow(35, 'x'.repeat(1050)), screens: [...base.screens, ...[0, 1, 2, 3].map(pad)] }, userMessage: 'm'.repeat(3990) };
+    }, 422, /^The plan plus your message is [\d,]+ characters; the maximum is 48,000\./],
+  ])('refine: %s names the limit and is marked for refund', async (_name, body, status, message) => {
+    const model = vi.fn(); const seen: any[] = [];
+    const response = await request(billedApp(model, seen)).post('/refine').send(body());
+    expect(response.status).toBe(status);
+    expect(response.body.error).toMatch(message);
+    expect(model).not.toHaveBeenCalled();
+    expect(seen[0].rejectedBeforeCall).toBe(true);
+  });
+
+  it('does not mark a planner failure after Claude replied for refund', async () => {
+    const seen: any[] = [];
+    const model = vi.fn(async () => { seen[0].attempted = true; seen[0].completed = true; return 'not json'; });
+    const response = await request(billedApp(model, seen)).post('/proposal').send({ workflow: interfacePlanningFixtures.short.workflow });
+    expect(response.status).toBe(422);
+    expect(seen[0].rejectedBeforeCall).toBeUndefined();
+  });
+});
+
 describe('workflow planner and real HTTP handlers', () => {
   afterEach(() => vi.useRealTimers());
 
