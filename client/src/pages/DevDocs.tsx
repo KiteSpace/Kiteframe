@@ -3615,7 +3615,7 @@ export function validatePMDepth(workflow: Workflow): ValidationResult {
                 <CardTitle className="text-lg">Claude models</CardTitle>
               </CardHeader>
               <CardContent className="text-sm text-muted-foreground">
-                Haiku 4.5 (fast), Sonnet 4.5 (recommended) and Opus 4.5 (most capable). Users pick a model for general chat in AI Settings; workflow generation uses a system-recommended model.
+                Haiku 4.5 (fast), Sonnet 5.5 (recommended) and Opus 4.5 (most capable). Users pick a model for general chat in AI Settings; workflow generation uses a system-recommended model.
               </CardContent>
             </Card>
           </div>

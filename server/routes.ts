@@ -28,6 +28,7 @@ import {
   shareUpdateDocsFromWorkflowData,
 } from "@shared/panelDocs";
 import { ObjectStorageService, ObjectNotFoundError } from "./objectStorage";
+import { SONNET_MODEL, HAIKU_MODEL, noUpfrontThinking, replaceRetiredModel, responseText, temperatureFor } from './lib/claudeModels';
 const interfacePlanningHandlers = createInterfacePlanningHandlers(undefined, async (projectId, req) => {
   if (!(req as any).user) throw new Error('Sign in to use the saved project Specs.');
   const userId = getUserIdFromRequest((req as any).user);
@@ -2026,7 +2027,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // AI Health Check endpoint - test connectivity to Anthropic Claude models
   app.get('/api/ai/health', isAuthenticated, async (req, res) => {
-    const models = ['claude-haiku-4-5-20251001', 'claude-sonnet-4-5-20250929'];
+    const models = [HAIKU_MODEL, SONNET_MODEL];
     const results: Record<string, { success: boolean; error?: string; responseTime?: number }> = {};
     const apiKey = process.env.ANTHROPIC_API_KEY;
     
@@ -2050,6 +2051,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           body: JSON.stringify({
             model,
             max_tokens: 10,
+            ...noUpfrontThinking(model),
             messages: [{ role: 'user', content: 'Say "OK" and nothing else.' }]
           })
         });
@@ -2158,7 +2160,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       logAiUsage({
         userId: userId || undefined,
         feature: aiFeature,
-        model: activeModel || 'claude-haiku-4-5-20251001',
+        model: activeModel || HAIKU_MODEL,
         promptTokens: usage.prompt_tokens || usage.input_tokens || 0,
         completionTokens: usage.completion_tokens || usage.output_tokens || 0,
         creditsCharged: creditCost,
@@ -2513,7 +2515,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       logAiUsage({
         userId: userId || undefined,
         feature: 'wireframe',
-        model: model || 'claude-sonnet-4-5-20250929',
+        model: model || SONNET_MODEL,
         promptTokens,
         completionTokens,
         creditsCharged: req.creditDeducted?.creditCost,
@@ -2587,11 +2589,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
                 'anthropic-version': '2023-06-01',
               },
               body: JSON.stringify({
-                model: 'claude-sonnet-4-5-20250929',
+                model: SONNET_MODEL,
                 system: systemPrompt,
                 messages: [{ role: 'user', content: userContent }],
                 max_tokens: maxTok,
-                temperature: 0.5,
+                ...noUpfrontThinking(SONNET_MODEL),
+                ...temperatureFor(SONNET_MODEL, 0.5),
               }),
             });
 
@@ -2603,12 +2606,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
           const svgJson = svgRes.ok ? await svgRes.json() : null;
           const descJson = descRes.ok ? await descRes.json() : null;
 
-          const svgRaw: string = svgJson?.content?.[0]?.text || '';
+          const svgRaw: string = responseText(svgJson);
           const svgMatch = svgRaw.match(/<svg[\s\S]*?<\/svg>/i);
           const svgWireframe = svgMatch ? svgMatch[0] : fallbackSvg(screen.name);
 
           const description: string = sanitizeAiResponse(
-            descJson?.content?.[0]?.text?.trim() ||
+            responseText(descJson).trim() ||
             `Users interact with ${screen.name} during the workflow.`,
           );
 
@@ -2685,14 +2688,12 @@ Only include screens that need changes. "modify" requires both description and d
           'anthropic-version': '2023-06-01',
         },
         body: JSON.stringify({
-          model: 'claude-sonnet-4-5-20250929',
-          system: changeSystemPrompt,
-          messages: [
-            { role: 'user', content: changeUserContent },
-            { role: 'assistant', content: '{' },
-          ],
+          model: SONNET_MODEL,
+          system: `${changeSystemPrompt}\n\nRespond with only the JSON object: no prose and no markdown code fences.`,
+          messages: [{ role: 'user', content: changeUserContent }],
           max_tokens: 1200,
-          temperature: 0.3,
+          ...noUpfrontThinking(SONNET_MODEL),
+          ...temperatureFor(SONNET_MODEL, 0.3),
         }),
       });
 
@@ -2703,7 +2704,8 @@ Only include screens that need changes. "modify" requires both description and d
       }
 
       const changeJson = await changeRes.json();
-      const rawChange = ('{' + (changeJson.content?.[0]?.text || '')).trim();
+      const changeText = responseText(changeJson).trim();
+      const rawChange = changeText.indexOf('{') >= 0 ? changeText.slice(changeText.indexOf('{')) : changeText;
       let changesData: { message: string; changes: any[] };
       try {
         const jsonEnd = rawChange.lastIndexOf('}');
@@ -2788,15 +2790,16 @@ Only include screens that need changes. "modify" requires both description and d
                 'anthropic-version': '2023-06-01',
               },
               body: JSON.stringify({
-                model: 'claude-sonnet-4-5-20250929',
+                model: SONNET_MODEL,
                 system: 'You are a UI wireframe designer. Return ONLY SVG code starting with <svg and ending with </svg>.',
                 messages: [{ role: 'user', content: prompt }],
                 max_tokens: 2000,
-                temperature: 0.5,
+                ...noUpfrontThinking(SONNET_MODEL),
+                ...temperatureFor(SONNET_MODEL, 0.5),
               }),
             });
             const svgJson = svgRes.ok ? await svgRes.json() : null;
-            const svgRaw: string = svgJson?.content?.[0]?.text || '';
+            const svgRaw: string = responseText(svgJson);
             const svgMatch = svgRaw.match(/<svg[\s\S]*?<\/svg>/i);
             return { id: s.id, svgWireframe: svgMatch ? svgMatch[0] : fallbackSvg(s.name) };
           }),
@@ -3511,9 +3514,9 @@ Only include screens that need changes. "modify" requires both description and d
         return res.status(400).json({ error: 'Only Claude models are supported.' });
       }
 
-      let model = req.body.model;
+      let model = replaceRetiredModel(req.body.model);
       if (!model || model === 'undefined' || model === 'null' || (typeof model === 'string' && model.trim() === '')) {
-        model = 'claude-haiku-4-5-20251001';
+        model = HAIKU_MODEL;
       }
       if (typeof model !== 'string' || !model.startsWith('claude-')) {
         return res.status(400).json({ error: 'Only Claude models are supported.' });
@@ -3542,6 +3545,7 @@ Only include screens that need changes. "modify" requires both description and d
         body: JSON.stringify({
           model,
           max_tokens: 10,
+          ...noUpfrontThinking(model),
           messages: [{ role: 'user', content: 'Reply with just "Hello!" to test.' }]
         })
       });
@@ -3601,13 +3605,11 @@ Only include screens that need changes. "modify" requires both description and d
       }
 
       const json = await response.json();
-      let responseText = '';
-      
-      responseText = json.content?.[0]?.text || '';
+      const testReply = responseText(json);
 
       res.json({ 
         success: true, 
-        response: responseText,
+        response: testReply,
         model,
         provider 
       });
@@ -3711,10 +3713,11 @@ Respond with only the corrected JSON data:`;
           'anthropic-version': '2023-06-01'
         },
         body: JSON.stringify({
-          model: 'claude-sonnet-4-5-20250929',
+          model: SONNET_MODEL,
           system: 'You are a workflow data correction specialist. Return only valid JSON, no explanations.',
           messages: [{ role: 'user', content: correctionPrompt }],
-          temperature: 0.1,
+          ...temperatureFor(SONNET_MODEL, 0.1),
+          ...noUpfrontThinking(SONNET_MODEL),
           max_tokens: 4000
         })
       });
@@ -3729,7 +3732,7 @@ Respond with only the corrected JSON data:`;
       }
 
       const aiResult = await response.json();
-      const correctedDataText = aiResult.content?.[0]?.text || '';
+      const correctedDataText = responseText(aiResult);
 
       if (!correctedDataText) {
         return res.status(500).json({ error: 'No corrected data received from AI' });
@@ -4587,7 +4590,7 @@ Respond with only the corrected JSON data:`;
           'anthropic-version': '2023-06-01'
         },
         body: JSON.stringify({
-          model: "claude-sonnet-4-5-20250929",
+          model: SONNET_MODEL,
           system: `You are a workflow diagram analysis expert. Analyze hand-drawn or digital workflow diagrams and extract workflow elements in KiteFrame format.
 
 IMPORTANT: Return ONLY valid JSON in this exact format:
@@ -4664,7 +4667,8 @@ Position nodes 250px apart. Use confidence 70+ only if you can clearly identify 
             }
           ],
           max_tokens: 4000,
-          temperature: 0.2
+          ...noUpfrontThinking(SONNET_MODEL),
+          ...temperatureFor(SONNET_MODEL, 0.2),
         })
         });
       } catch (fetchError: any) {
@@ -4708,7 +4712,7 @@ Position nodes 250px apart. Use confidence 70+ only if you can clearly identify 
       }
 
       const aiResult = await response.json();
-      const rawContent = aiResult.content?.[0]?.text || '{}';
+      const rawContent = responseText(aiResult) || '{}';
       
       console.log('[Image Analysis] Raw AI response length:', rawContent.length);
 
@@ -4812,7 +4816,7 @@ Position nodes 250px apart. Use confidence 70+ only if you can clearly identify 
         logAiUsage({
           userId: userId || undefined,
           feature: 'vision_ingestion',
-          model: 'claude-sonnet-4-5-20250929',
+          model: SONNET_MODEL,
           promptTokens: visionUsage.input_tokens || 0,
           completionTokens: visionUsage.output_tokens || 0,
           isVision: true,

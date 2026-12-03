@@ -69,13 +69,13 @@ export interface RouterState {
 
 export const TASK_TYPE_POLICIES: Record<TaskType, ModelPolicy> = {
   workflow_reasoning: {
-    systemModel: 'claude-sonnet-4-5-20250929',
+    systemModel: 'claude-sonnet-5-5',
     systemProvider: 'anthropic',
     allowUserOverride: false,
     fallbackModel: 'claude-haiku-4-5-20251001',
   },
   workflow_experiments: {
-    systemModel: 'claude-sonnet-4-5-20250929',
+    systemModel: 'claude-sonnet-5-5',
     systemProvider: 'anthropic',
     allowUserOverride: false,
     fallbackModel: 'claude-haiku-4-5-20251001',
@@ -87,25 +87,25 @@ export const TASK_TYPE_POLICIES: Record<TaskType, ModelPolicy> = {
     fallbackModel: 'claude-haiku-4-5-20251001',
   },
   workflow_edit: {
-    systemModel: 'claude-sonnet-4-5-20250929',
+    systemModel: 'claude-sonnet-5-5',
     systemProvider: 'anthropic',
     allowUserOverride: false,
     fallbackModel: 'claude-haiku-4-5-20251001',
   },
   workflow_generate: {
-    systemModel: 'claude-sonnet-4-5-20250929',
+    systemModel: 'claude-sonnet-5-5',
     systemProvider: 'anthropic',
     allowUserOverride: false,
     fallbackModel: 'claude-haiku-4-5-20251001',
   },
   prd_generation: {
-    systemModel: 'claude-sonnet-4-5-20250929',
+    systemModel: 'claude-sonnet-5-5',
     systemProvider: 'anthropic',
     allowUserOverride: false,
     fallbackModel: 'claude-haiku-4-5-20251001',
   },
   vision_ingestion: {
-    systemModel: 'claude-sonnet-4-5-20250929',
+    systemModel: 'claude-sonnet-5-5',
     systemProvider: 'anthropic',
     allowUserOverride: false,
     fallbackModel: undefined,

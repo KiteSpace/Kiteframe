@@ -93,7 +93,7 @@ export default function ViewOnlyViewer() {
   const createAiClient = useCallback(() => {
     const savedSettings = localStorage.getItem('ai_settings');
     let baseURL = '/api/ai';
-    let defaultModel = 'claude-sonnet-4-5-20250929';
+    let defaultModel = 'claude-sonnet-5-5';
 
     if (savedSettings) {
       try {

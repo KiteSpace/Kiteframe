@@ -32,7 +32,7 @@ function getUserSettings(): { provider: string; model: string } | null {
         provider: 'anthropic',
         model: typeof settings.model === 'string' && settings.model.startsWith('claude-')
           ? settings.model
-          : 'claude-sonnet-4-5-20250929',
+          : 'claude-sonnet-5-5',
       };
     }
   } catch (e) {

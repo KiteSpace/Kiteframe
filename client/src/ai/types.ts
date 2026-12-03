@@ -1,4 +1,4 @@
-export type AiModel = 'claude-haiku-4-5-20251001' | 'claude-sonnet-4-5-20250929' | 'claude-opus-4-5-20251101';
+export type AiModel = 'claude-haiku-4-5-20251001' | 'claude-sonnet-5-5' | 'claude-opus-4-5-20251101';
 
 export type AiMode = 'ADVISE' | 'EDIT' | 'GENERATE';
 
@@ -46,7 +46,7 @@ export interface ModelCapabilities {
 
 export const MODEL_CAPABILITIES: Record<string, ModelCapabilities> = {
   'claude-haiku-4-5-20251001': { vision: true, maxTokens: 200000 },
-  'claude-sonnet-4-5-20250929': { vision: true, maxTokens: 200000 },
+  'claude-sonnet-5-5': { vision: true, maxTokens: 200000 },
   'claude-opus-4-5-20251101': { vision: true, maxTokens: 200000 },
 };
 

@@ -22,7 +22,7 @@ export function toModelProvenance(metadata: RouterMetadata): ModelProvenance {
  */
 export function createFallbackProvenance(
   provider: string = 'anthropic',
-  model: string = 'claude-sonnet-4-5-20250929',
+  model: string = 'claude-sonnet-5-5',
   taskType: ModelProvenance['routerTaskType'] = 'general_chat'
 ): ModelProvenance {
   return {

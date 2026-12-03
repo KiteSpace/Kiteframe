@@ -15,7 +15,10 @@ import { DESIGN_SYSTEM_PROMPT } from './lib/designPrompt';
 import { mergeDesignPatch } from './lib/designPatchMerge';
 import { sanitizeAiResponse } from './utils/sanitize';
 
-const MODEL = 'claude-sonnet-4-5-20250929';
+import { SONNET_MODEL } from './lib/claudeModels';
+import { parseDesignJson, DESIGN_JSON_ONLY_RULE } from './lib/designModel';
+
+const MODEL = SONNET_MODEL;
 
 function logSuccess(entry: {
   prompt: string;
@@ -111,7 +114,7 @@ export async function designGenerationHandler(req: Request, res: Response) {
       }
     }
 
-    // Anthropic assistant-prefill: response continues from the opening '{'.
+    // Current models reject assistant prefill, so the reply is parsed from its first '{'.
     const result = await executeAiChat({
       provider: 'anthropic',
       model: MODEL,
@@ -119,9 +122,8 @@ export async function designGenerationHandler(req: Request, res: Response) {
       messages: [
         ...historyMessages,
         { role: 'user', content: userMessage },
-        { role: 'assistant', content: '{' },
       ],
-    }, undefined, { systemPrompt: DESIGN_SYSTEM_PROMPT });
+    }, undefined, { systemPrompt: `${DESIGN_SYSTEM_PROMPT}\n\n${DESIGN_JSON_ONLY_RULE}` });
 
     if (!result.ok) {
       logRejected({ prompt: promptSnippet, selectedElementDisplayName, reason: 'ai_error', durationMs: Date.now() - startMs, model: MODEL });
@@ -138,31 +140,21 @@ export async function designGenerationHandler(req: Request, res: Response) {
       });
     }
 
-    // Reconstruct full JSON: prefill started with '{', model continues from there.
-    const raw = ('{' + (result.text || '')).trim();
-    const jsonEnd = raw.lastIndexOf('}');
-    if (jsonEnd === -1) {
+    const parsedJson = parseDesignJson(result.text || '', false);
+    if (!parsedJson.ok && parsedJson.error === 'incomplete') {
       logRejected({ prompt: promptSnippet, selectedElementDisplayName, reason: 'incomplete_response', durationMs: Date.now() - startMs, model: MODEL });
       return res
         .status(500)
         .json({ error: 'AI returned incomplete response — try rephrasing your prompt' });
     }
 
-    const jsonStr = raw.slice(0, jsonEnd + 1);
-    let parsedResponse: any;
-    try {
-      parsedResponse = JSON.parse(jsonStr);
-    } catch {
-      const repaired = jsonStr.replace(/,(\s*[}\]])/g, '$1');
-      try {
-        parsedResponse = JSON.parse(repaired);
-      } catch {
-        logRejected({ prompt: promptSnippet, selectedElementDisplayName, reason: 'invalid_json', durationMs: Date.now() - startMs, model: MODEL });
-        return res
-          .status(500)
-          .json({ error: 'AI returned invalid JSON — try rephrasing your prompt' });
-      }
+    if (!parsedJson.ok) {
+      logRejected({ prompt: promptSnippet, selectedElementDisplayName, reason: 'invalid_json', durationMs: Date.now() - startMs, model: MODEL });
+      return res
+        .status(500)
+        .json({ error: 'AI returned invalid JSON — try rephrasing your prompt' });
     }
+    const parsedResponse: any = parsedJson.value;
 
     const responseType = parsedResponse?.type;
 

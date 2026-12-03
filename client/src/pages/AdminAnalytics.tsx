@@ -65,6 +65,7 @@ const FEATURE_COLORS: Record<string, string> = {
 const MODEL_COLORS: Record<string, string> = {
   "claude-haiku-4-5-20251001": "#10b981",
   "claude-sonnet-4-5-20250929": "#6366f1",
+  "claude-sonnet-5-5": "#6366f1",
   "claude-opus-4-5-20251101": "#f97316",
 };
 

@@ -1,4 +1,5 @@
 import { executeAiChat } from '../aiChatExecutor';
+import { SONNET_MODEL, isCurrentGenModel } from './claudeModels';
 import type { AiBilling } from '../aiBillingContext';
 import type { createStageTimer } from './stageTiming';
 import { parseDesignJson, readUsage, type DesignModelUsage } from './designJson';
@@ -45,22 +46,24 @@ export type RunDesignModelResult =
 
 export async function runDesignModel(o: RunDesignModelOptions): Promise<RunDesignModelResult> {
   const blocks = o.systemBlocks.filter((b) => b && b.length > 0);
-  // Prefill only when this helper parses the JSON itself: callers taking raw text (the planner) never see the `{`.
-  const prefill = !o.v2 && o.parseJson !== false;
+  // Prefill only when this helper parses the JSON itself (callers taking raw text, like the planner, never see
+  // the `{`) and the legacy model still accepts it. Both tiers are on SONNET_MODEL since Sonnet 4.5 retired.
+  const prefill = !o.v2 && o.parseJson !== false && !isCurrentGenModel(SONNET_MODEL);
+  const jsonRule = o.parseJson === false || prefill ? blocks : [...blocks, DESIGN_JSON_ONLY_RULE];
   const result = await executeAiChat(
     {
       provider: 'anthropic',
       taskType: o.v2 ? o.taskType.v2 : o.taskType.legacy,
       maxTokens: o.maxTokens,
-      // Current (v2) models reject `temperature`.
-        ...(!o.v2 && typeof o.temperature === 'number' ? { temperature: o.temperature } : {}),
+      // Dropped by the executor for models that reject it.
+      ...(!o.v2 && typeof o.temperature === 'number' ? { temperature: o.temperature } : {}),
       messages: prefill ? [...o.messages, { role: 'assistant', content: '{' }] : o.messages,
     },
     o.signal,
     o.v2
-      ? { systemBlocks: o.parseJson === false ? blocks : [...blocks, DESIGN_JSON_ONLY_RULE], cacheSystem: true,
+      ? { systemBlocks: jsonRule, cacheSystem: true,
           rawUserText: true }
-      : { systemPrompt: blocks.join('\n\n'),
+      : { systemPrompt: jsonRule.join('\n\n'),
           rawUserText: true },
     o.billing,
   );

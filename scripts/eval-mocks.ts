@@ -14,7 +14,7 @@ import { DESIGN_SYSTEM_PROMPT } from '../server/lib/designPrompt';
 import { parseDesignJson, readUsage } from '../server/lib/designJson';
 
 const JSON_ONLY = 'Respond with only the JSON object described above: no prose before or after it and no markdown code fences.';
-const LEGACY_MODEL = 'claude-sonnet-4-5-20250929';
+const LEGACY_MODEL = 'claude-sonnet-5-5';
 const V2_MODEL = 'claude-sonnet-5-5';
 
 type Fixture =

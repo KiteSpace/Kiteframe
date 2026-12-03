@@ -162,7 +162,7 @@ export class OpenAICompatClient implements AiClient {
       throw new DOMException('Aborted', 'AbortError');
     }
     const savedSettings = localStorage.getItem('ai_settings');
-    let currentModel = req.model || this.opts.defaultModel || 'claude-sonnet-4-5-20250929';
+    let currentModel = req.model || this.opts.defaultModel || 'claude-sonnet-5-5';
     const provider = 'anthropic';
     let apiKey = null;
 
@@ -180,8 +180,8 @@ export class OpenAICompatClient implements AiClient {
 
     const containsImages = hasImageContent(req.messages);
     if (containsImages && !supportsVision(currentModel)) {
-      console.warn(`[OpenAICompatClient] Model ${currentModel} does not support vision. Falling back to claude-sonnet-4-5-20250929.`);
-      currentModel = 'claude-sonnet-4-5-20250929';
+      console.warn(`[OpenAICompatClient] Model ${currentModel} does not support vision. Falling back to claude-sonnet-5-5.`);
+      currentModel = 'claude-sonnet-5-5';
     }
 
     const serializedMessages = serializeMessages(req.messages);

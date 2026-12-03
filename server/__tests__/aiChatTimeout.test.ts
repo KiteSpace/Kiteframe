@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { executeAiChat } from '../aiChatExecutor';
 
 const body = {
-  provider: 'anthropic', model: 'claude-sonnet-4-5-20250929', apiKey: 'test-only-key',
+  provider: 'anthropic', model: 'claude-sonnet-5-5', apiKey: 'test-only-key',
   messages: [{ role: 'user', content: 'Test request' }],
 };
 
