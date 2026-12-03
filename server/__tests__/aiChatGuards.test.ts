@@ -30,6 +30,21 @@ describe('executeAiChat client guards', () => {
     expect(sent.thinking).toEqual({ type: 'between_tools' });
   });
 
+  it('ignores a client-picked model on a user task type unless the client pays with its own key', async () => {
+    vi.stubEnv('ANTHROPIC_API_KEY', 'server-test-key');
+    fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ content: [{ type: 'text', text: 'ok' }] }), { status: 200 }));
+    const r = await executeAiChat({ provider: 'anthropic', taskType: 'general_chat', model: 'claude-sonnet-5-5', messages });
+    vi.unstubAllEnvs();
+    expect(r).toMatchObject({ ok: true, activeModel: 'claude-haiku-4-5-20251001' });
+    expect(JSON.parse(String(fetchSpy.mock.calls[0][1]?.body)).model).toBe('claude-haiku-4-5-20251001');
+  });
+
+  it('turns a refusal stop reason into an error instead of empty text', async () => {
+    fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ stop_reason: 'refusal', content: [] }), { status: 200 }));
+    const r = await executeAiChat({ provider: 'anthropic', taskType: 'general_chat', apiKey: 'test-only-key', messages });
+    expect(r).toMatchObject({ ok: false, status: 422, error: 'Claude declined this request. Try rephrasing it.' });
+  });
+
   it('keeps temperature for Haiku 4.5 and leaves thinking unset', async () => {
     fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ content: [{ type: 'text', text: 'ok' }] }), { status: 200 }));
     await executeAiChat(

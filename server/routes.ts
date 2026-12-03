@@ -28,7 +28,7 @@ import {
   shareUpdateDocsFromWorkflowData,
 } from "@shared/panelDocs";
 import { ObjectStorageService, ObjectNotFoundError } from "./objectStorage";
-import { SONNET_MODEL, HAIKU_MODEL, noUpfrontThinking, replaceRetiredModel, responseText, temperatureFor } from './lib/claudeModels';
+import { SONNET_MODEL, HAIKU_MODEL, REFUSAL_ERROR, isCurrentGenModel, isRefusal, noUpfrontThinking, replaceRetiredModel, responseText, temperatureFor } from './lib/claudeModels';
 const interfacePlanningHandlers = createInterfacePlanningHandlers(undefined, async (projectId, req) => {
   if (!(req as any).user) throw new Error('Sign in to use the saved project Specs.');
   const userId = getUserIdFromRequest((req as any).user);
@@ -3544,7 +3544,8 @@ Only include screens that need changes. "modify" requires both description and d
         },
         body: JSON.stringify({
           model,
-          max_tokens: 10,
+          // Models that always think (Opus 5.5) need room for thinking before the reply.
+          max_tokens: isCurrentGenModel(model) ? 1024 : 10,
           ...noUpfrontThinking(model),
           messages: [{ role: 'user', content: 'Reply with just "Hello!" to test.' }]
         })
@@ -3732,6 +3733,9 @@ Respond with only the corrected JSON data:`;
       }
 
       const aiResult = await response.json();
+      if (isRefusal(aiResult)) {
+        return res.status(422).json({ error: REFUSAL_ERROR });
+      }
       const correctedDataText = responseText(aiResult);
 
       if (!correctedDataText) {
@@ -4712,6 +4716,9 @@ Position nodes 250px apart. Use confidence 70+ only if you can clearly identify 
       }
 
       const aiResult = await response.json();
+      if (isRefusal(aiResult)) {
+        return res.status(422).json({ error: REFUSAL_ERROR });
+      }
       const rawContent = responseText(aiResult) || '{}';
       
       console.log('[Image Analysis] Raw AI response length:', rawContent.length);

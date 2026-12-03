@@ -67,6 +67,7 @@ const MODEL_COLORS: Record<string, string> = {
   "claude-sonnet-4-5-20250929": "#6366f1",
   "claude-sonnet-5-5": "#6366f1",
   "claude-opus-4-5-20251101": "#f97316",
+  "claude-opus-5-5": "#f97316",
 };
 
 type TimeRange = "24h" | "7d" | "30d" | "90d";

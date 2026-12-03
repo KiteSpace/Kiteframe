@@ -1,6 +1,6 @@
 import { sanitizeAiPrompt, MAX_AI_PROMPT_CHARS } from "./utils/sanitize";
 import { markAiAttempt, markAiSettled, type AiBilling } from './aiBillingContext';
-import { SONNET_MODEL, HAIKU_MODEL, isCurrentGenModel, noUpfrontThinking, replaceRetiredModel, responseText } from './lib/claudeModels';
+import { SONNET_MODEL, HAIKU_MODEL, REFUSAL_ERROR, isCurrentGenModel, isRefusal, noUpfrontThinking, replaceRetiredModel, responseText } from './lib/claudeModels';
 
 export interface AiChatExecResult {
   ok: boolean;
@@ -166,7 +166,8 @@ export async function executeAiChat(
 
     if (taskType && TASK_TYPE_MODELS[taskType]) {
       const policy = TASK_TYPE_MODELS[taskType];
-      if (!policy.allowUserOverride || !model) {
+      // Credits are priced per task type, so a client may only pick the model when it pays with its own key.
+      if (!policy.allowUserOverride || !model || !clientApiKey) {
         resolvedModel = policy.model;
         resolvedProvider = policy.provider;
       }
@@ -316,6 +317,9 @@ export async function executeAiChat(
     }
 
     const json = await response.json();
+    if (isRefusal(json)) {
+      return { ok: false, status: 422, error: REFUSAL_ERROR, json, activeProvider, activeModel };
+    }
     const text = responseText(json);
 
     return {
