@@ -3,6 +3,10 @@ import { z } from 'zod';
 export const MAX_INTERFACE_PAGES = 6;
 export const MAX_INTERFACE_SURFACES = 16;
 export const MAX_INTERFACE_CONTEXT_CHARS = 12000;
+/** Serialized size limits for one planner request (workflow + Specs, and plan + refine message). */
+export const MAX_PLANNING_WORKFLOW_CHARS = 40000;
+export const MAX_PLANNING_REFINE_CHARS = 48000;
+export const PAGE_PRIORITIES = ['core', 'supporting', 'edge'] as const;
 const id = z.string().min(1).max(200);
 const text = z.string().max(1200);
 
@@ -50,6 +54,9 @@ export const interfaceSurfaceSchema = z.object({
     edgeIds: z.array(id).max(40).default([]),
   })).max(12).default([]),
   selected: z.boolean().default(true),
+  /** Pages only: core = main happy path, supporting = serves it, edge = recovery/admin/rare. */
+  priority: z.preprocess(v => (PAGE_PRIORITIES as readonly unknown[]).includes(v) ? v : undefined, z.enum(PAGE_PRIORITIES).optional()),
+  priorityReason: z.preprocess(v => (typeof v === 'string' && v.trim() ? v.slice(0, 300) : undefined), z.string().optional()),
 });
 
 export const interfacePlanSchema = z.object({
@@ -231,6 +238,23 @@ export function parseContextReport(context: string): { condensed: string[]; drop
   } catch { return null; }
 }
 
+export interface ContextSection { label: string; content: string; condensed: boolean; omitted: boolean }
+
+/** Readable Specs sections of a planner context (full or condensed), or null if it isn't Specs JSON. */
+export function parseContextSections(context: string): ContextSection[] | null {
+  const body = context.startsWith(CONTEXT_CONDENSED_MARKER) ? context.slice(context.indexOf('\n') + 1) : context;
+  try {
+    const parsed = JSON.parse(body);
+    const docs = [...(Array.isArray(parsed?.workflowSpecs) ? parsed.workflowSpecs : []), parsed?.projectSpec].filter(Boolean);
+    return docs.flatMap((doc: any) => (Array.isArray(doc.sections) ? doc.sections : []).map((sec: any) => ({
+      label: doc.name ? `${doc.name} › ${sec.title || 'Untitled'}` : sec.title || 'Untitled',
+      content: typeof sec.content === 'string' ? sec.content : '',
+      condensed: !!sec.condensed,
+      omitted: !!sec.omitted,
+    })));
+  } catch { return null; }
+}
+
 /** Planner Specs context (see `buildPlanningContext`). */
 export function formatInterfaceSpecs(projectSpec: any, workflowSpecs: any[], nodeLabels?: string[]): string {
   return buildPlanningContext(projectSpec, workflowSpecs, { nodeLabels }).context;
@@ -307,6 +331,65 @@ export function selectInterfacePages(plan: InterfacePlan, selectedIds: string[])
   return { ...plan, screens: plan.screens.map(s => ({
     ...s, selected: s.kind === 'page' ? chosen.has(s.id) : chosen.has(s.parentScreenId),
   })) };
+}
+
+const priorityRank = (s: InterfaceSurface) => (s.priority === 'core' ? 0 : s.priority === 'edge' ? 2 : 1);
+
+/** Pages in priority order (core, supporting, edge), keeping the planner's order within each. */
+export function rankPages(pages: InterfaceSurface[]): InterfaceSurface[] {
+  return pages.map((page, index) => ({ page, index }))
+    .sort((a, b) => priorityRank(a.page) - priorityRank(b.page) || a.index - b.index)
+    .map(r => r.page);
+}
+
+/** Pages preselected for generation: the planner's selected pages, highest priority first, up to the page limit. */
+export function defaultPageSelection(plan: InterfacePlan): string[] {
+  const pages = plan.screens.filter(s => s.kind === 'page');
+  const chosen = rankPages(pages.filter(s => s.selected));
+  return (chosen.length ? chosen : pages.slice(0, 1)).slice(0, MAX_INTERFACE_PAGES).map(s => s.id);
+}
+
+const fmt = (v: number) => v.toLocaleString('en-US');
+const clip = (v: string) => (v.length > 40 ? `${v.slice(0, 40)}…` : v);
+const str = (v: unknown) => (typeof v === 'string' ? v : '');
+
+/** The first planner limit a workflow breaks, as a message that names it, or null if it fits. */
+export function planningWorkflowLimitError(workflow: unknown): string | null {
+  const w = (workflow && typeof workflow === 'object' ? workflow : {}) as Record<string, any>;
+  const nodes: any[] = Array.isArray(w.nodes) ? w.nodes : [];
+  const edges: any[] = Array.isArray(w.edges) ? w.edges : [];
+  if (!nodes.length) return 'This workflow has no steps. Add at least one step before creating an interface.';
+  if (nodes.length > 200) return `This workflow has ${fmt(nodes.length)} steps; the maximum is 200. Split it into smaller workflows.`;
+  if (edges.length > 400) return `This workflow has ${fmt(edges.length)} connections; the maximum is 400. Split it into smaller workflows.`;
+  const fields: Array<[string, number, string]> = [
+    [str(w.name), 200, 'The workflow name'],
+    [str(w.description), 4000, 'The workflow description'],
+    [str(w.context), MAX_INTERFACE_CONTEXT_CHARS, 'The Specs context'],
+    ...nodes.flatMap((node): Array<[string, number, string]> => {
+      const step = `step "${clip(str(node?.label) || str(node?.id))}"`;
+      return [[str(node?.label), 300, `The name of ${step}`], [str(node?.description), 1200, `The description of ${step}`],
+        [str(node?.actor), 200, `The actor of ${step}`], [str(node?.type), 100, `The type of ${step}`], [str(node?.id), 200, `The id of ${step}`]];
+    }),
+    ...edges.map((edge): [string, number, string] => [str(edge?.label), 400, `The label of connection "${clip(str(edge?.label))}"`]),
+  ];
+  for (const [value, max, what] of fields) {
+    if (value.length > max) return `${what} is ${fmt(value.length)} characters; the maximum is ${fmt(max)}.`;
+  }
+  const size = JSON.stringify(workflow).length;
+  if (size > MAX_PLANNING_WORKFLOW_CHARS) {
+    return `The workflow plus Specs is ${fmt(size)} characters; the maximum is ${fmt(MAX_PLANNING_WORKFLOW_CHARS)}. Shorten step descriptions or Specs, or split the workflow.`;
+  }
+  return null;
+}
+
+/** The first limit a proposal refinement breaks, as a message that names it, or null if it fits. */
+export function planningRefineLimitError(plan: unknown, userMessage: string): string | null {
+  if (userMessage.length > 4000) return `Your message is ${fmt(userMessage.length)} characters; the maximum is 4,000.`;
+  const size = JSON.stringify({ approvedPlan: plan, userRequest: userMessage }).length;
+  if (size > MAX_PLANNING_REFINE_CHARS) {
+    return `The plan plus your message is ${fmt(size)} characters; the maximum is ${fmt(MAX_PLANNING_REFINE_CHARS)}. Shorten requirements or workflow descriptions, or split the workflow.`;
+  }
+  return null;
 }
 
 export function selectedInterfaceSurfaces(plan: InterfacePlan): InterfaceSurface[] {

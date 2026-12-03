@@ -9,6 +9,7 @@ vi.mock('../creditService', () => ({
 }));
 
 import { CANCEL_REFUND_WINDOW_MS, MAX_CANCEL_REFUNDS_PER_DAY, refundDeductedCredit } from '../middleware/creditCheck';
+import { markRejectedBeforeAi } from '../aiBillingContext';
 
 describe('refundDeductedCredit', () => {
   beforeEach(() => refundCredit.mockClear());
@@ -26,6 +27,20 @@ describe('refundDeductedCredit', () => {
     await refundDeductedCredit({ creditDeducted: deducted(), aiBilling: { attempted: true, completed: true } } as any);
     await refundDeductedCredit({ creditDeducted: deducted(), aiBilling: { attempted: true, completed: true } } as any, { cancelled: true });
     expect(refundCredit).not.toHaveBeenCalled();
+  });
+
+  it('refunds a validation or size rejection made before any Claude call', async () => {
+    await refundDeductedCredit({ creditDeducted: deducted(), aiBilling: { attempted: false, completed: false, rejectedBeforeCall: true } } as any);
+    expect(refundCredit).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not mark a request rejected once a Claude call has started', () => {
+    const started: any = { aiBilling: { attempted: true, completed: true } };
+    markRejectedBeforeAi(started);
+    expect(started.aiBilling.rejectedBeforeCall).toBeUndefined();
+    const fresh: any = { aiBilling: { attempted: false, completed: false } };
+    markRejectedBeforeAi(fresh);
+    expect(fresh.aiBilling.rejectedBeforeCall).toBe(true);
   });
 
   it('refunds a cancel before any model call, but not a plain error before one', async () => {

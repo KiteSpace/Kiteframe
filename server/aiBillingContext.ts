@@ -7,6 +7,21 @@ export interface AiBilling {
   completed: boolean;
   /** Start times of calls still waiting for Claude's response. */
   inFlight?: number[];
+  /** Rejected by validation or a size limit before any Claude call, so the credit is refunded. */
+  rejectedBeforeCall?: boolean;
+}
+
+/** Marks a request rejected before any Claude call; a request that already called Claude stays as it is. */
+export function markRejectedBeforeAi(req: { aiBilling?: AiBilling } | undefined): void {
+  if (req?.aiBilling && !req.aiBilling.attempted) req.aiBilling.rejectedBeforeCall = true;
+}
+
+/** Sends a validation or size rejection and marks it refundable when nothing reached Claude. */
+export function rejectBeforeAi<T extends { status: (code: number) => { json: (body: unknown) => unknown } }>(
+  req: { aiBilling?: AiBilling }, res: T, status: number, body: unknown,
+) {
+  markRejectedBeforeAi(req);
+  return res.status(status).json(body);
 }
 
 export function markAiAttempt(b: AiBilling | undefined): number {

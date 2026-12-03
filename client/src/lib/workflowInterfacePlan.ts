@@ -1,13 +1,13 @@
 import type { Node, Edge } from '@/lib/kiteframe/types';
 import {
-  planningWorkflowSchema, formatInterfaceSpecs, type PlanningWorkflow,
+  planningWorkflowSchema, planningWorkflowLimitError, formatInterfaceSpecs, type PlanningWorkflow,
 } from '@shared/interfacePlan';
 import { loadProjectPRD, loadWorkflowPRD, listWorkflowPRDs } from '@/lib/kiteframe/utils/prdStorage';
 
 export function workflowToPlanningInput(
   nodes: Node[], edges: Edge[], name = 'Untitled workflow', description = '', context = '',
 ): PlanningWorkflow {
-  return planningWorkflowSchema.parse({
+  const input = {
     name, description, context,
     nodes: nodes.map(n => ({
       id: n.id, label: n.data?.label || n.id, type: n.type || 'process',
@@ -18,7 +18,11 @@ export function workflowToPlanningInput(
     edges: edges.map((e, i) => ({
       id: e.id || `edge-${i}`, source: e.source, target: e.target, label: e.label || '',
     })),
-  });
+  };
+  // Checked here, before any request, so an oversized workflow is never charged.
+  const limit = planningWorkflowLimitError(input);
+  if (limit) throw new Error(limit);
+  return planningWorkflowSchema.parse(input);
 }
 
 /** Include the current workflow's Specs, not unrelated workflow documents. */

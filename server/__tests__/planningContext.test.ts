@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import {
-  buildPlanningContext, buildPlanningContextWithSummaries, parseContextReport, specSectionHash, MAX_INTERFACE_CONTEXT_CHARS,
+  buildPlanningContext, buildPlanningContextWithSummaries, parseContextReport, parseContextSections, specSectionHash, MAX_INTERFACE_CONTEXT_CHARS,
 } from '@shared/interfacePlan';
 
 const para = (word: string, n: number) => Array.from({ length: n }, (_, i) => `${word} rule ${i} applies here.`).join(' ');
@@ -37,6 +37,16 @@ describe('buildPlanningContext', () => {
       if (s.condensed) expect(s.content.endsWith('applies here.…')).toBe(true);
     }
     expect(parseContextReport(context)).toEqual({ condensed: report.condensed, dropped: report.dropped });
+  });
+
+  it('reads a condensed context back as labelled sections, not raw JSON', () => {
+    const { context, report } = buildPlanningContext(project([['Pricing', para('Price', 400)]]), [workflow([['Fields', para('Field', 400)], ['Flow', '1. Upload']])]);
+    const sections = parseContextSections(context)!;
+    expect(sections.map((s) => s.label)).toEqual(['Invoices › Fields', 'Invoices › Flow', 'Billing › Pricing']);
+    expect(sections.filter((s) => s.condensed).map((s) => s.label)).toEqual(report.condensed);
+    expect(sections.find((s) => s.label === 'Invoices › Flow')).toMatchObject({ content: '1. Upload', condensed: false });
+    expect(sections.some((s) => s.content.includes('[CONTEXT') || s.content.includes('"workflowSpecs"'))).toBe(false);
+    expect(parseContextSections('not json')).toBeNull();
   });
 
   it('is deterministic for the same input', () => {

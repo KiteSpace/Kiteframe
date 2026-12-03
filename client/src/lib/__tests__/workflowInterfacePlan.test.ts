@@ -30,6 +30,13 @@ describe('workflow planning context', () => {
     expect(context).toMatch(/^\[CONTEXT CONDENSED/);
     expect(JSON.parse(context.slice(context.indexOf('\n') + 1)).projectSpec.sections[0]).toMatchObject({ title: 'Large', condensed: true });
   });
+  it('names the limit that was hit before any request is made', () => {
+    const many = Array.from({ length: 230 }, (_, i) => ({ id: `s${i}`, data: { label: `Step ${i}` } })) as any;
+    expect(() => workflowToPlanningInput(many, [])).toThrow('This workflow has 230 steps; the maximum is 200. Split it into smaller workflows.');
+    const long = Array.from({ length: 40 }, (_, i) => ({ id: `s${i}`, data: { label: `Step ${i}`, description: 'x'.repeat(1100) } })) as any;
+    expect(() => workflowToPlanningInput(long, [])).toThrow(/^The workflow plus Specs is [\d,]+ characters; the maximum is 40,000\./);
+  });
+
   it('never silently clips a source step description', () => {
     expect(() => workflowToPlanningInput([{
       id: 'node', position: { x: 0, y: 0 },

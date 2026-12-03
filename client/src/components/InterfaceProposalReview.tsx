@@ -10,10 +10,13 @@ import {
   interfacePlanSchema,
   inspectInterfacePlan,
   selectInterfacePages,
+  defaultPageSelection,
+  rankPages,
+  planningRefineLimitError,
   MAX_INTERFACE_PAGES,
   type InterfacePlan,
   type InterfaceSurface,
-  CONTEXT_EXCERPT_MARKER, parseContextReport,
+  CONTEXT_EXCERPT_MARKER, parseContextReport, parseContextSections,
 } from '@shared/interfacePlan';
 import { workflowToPlanningInput } from '@/lib/workflowInterfacePlan';
 import { SkeletonCard, UiGenerationShimmer } from './InterfaceProposalLoading';
@@ -26,6 +29,8 @@ const PAGE_STATUS_LABEL: Record<PageRun['status'], string> = {
 type ProposalPreview = { id: string; svgWireframe: string };
 type ChatMessage = { role: 'user' | 'assistant'; content: string };
 type DiscussionSection = { title: string; content: string };
+
+const PRIORITY_LABEL = { core: 'Core', supporting: 'Supporting', edge: 'Edge case' } as const;
 
 function AnalysisSection({ title, children, onDiscuss, disabled, warning = false }: {
   title: string; children: ReactNode; onDiscuss: () => void; disabled: boolean; warning?: boolean;
@@ -141,6 +146,7 @@ export function InterfaceProposalReview({
   const [status, setStatus] = useRetainedAiState<'loading' | 'ready' | 'refining' | 'error'>(operationScope, 'status', 'loading');
   const [plan, setPlan] = useRetainedAiState<InterfacePlan | null>(operationScope, 'plan', null);
   const contextReport = useMemo(() => parseContextReport(plan?.workflow.context || context), [plan?.workflow.context, context]);
+  const contextSections = useMemo(() => contextReport ? parseContextSections(plan?.workflow.context || context) : null, [contextReport, plan?.workflow.context, context]);
   const [previews, setPreviews] = useRetainedAiState<ProposalPreview[]>(operationScope, 'previews', []);
   const [apiWarnings, setApiWarnings] = useRetainedAiState<string[]>(operationScope, 'warnings', []);
   const [error, setError] = useRetainedAiState(operationScope, 'error', '');
@@ -154,7 +160,7 @@ export function InterfaceProposalReview({
     try {
       return { workflow: workflowToPlanningInput(nodes, edges, workflowName || 'Workflow', workflowDescription, context), error: '' };
     } catch (err) {
-      return { workflow: null, error: `Workflow exceeds proposal size limits or is invalid. ${err instanceof Error ? err.message : 'Workflow cannot be validated.'}` };
+      return { workflow: null, error: err instanceof Error && !(err as { issues?: unknown }).issues ? err.message : 'This workflow is invalid and cannot be sent for a proposal.' };
     }
   }, [nodes, edges, workflowName, workflowDescription, context]);
 
@@ -175,9 +181,7 @@ export function InterfaceProposalReview({
       if (!response.ok) throw new Error(data?.error || `Proposal request failed (${response.status}).`);
       const result = readProposal(data);
       if (signal.aborted) return;
-      const pageIds = result.plan.screens.filter((surface) => surface.kind === 'page' && surface.selected).map((surface) => surface.id);
-      const initialSelection = pageIds.slice(0, MAX_INTERFACE_PAGES);
-      setPlan(selectInterfacePages(result.plan, initialSelection.length ? initialSelection : [result.plan.screens.find((surface) => surface.kind === 'page')!.id]));
+      setPlan(selectInterfacePages(result.plan, defaultPageSelection(result.plan)));
       setPreviews(result.previews);
       setApiWarnings(result.warnings);
       setMessages([{ role: 'assistant', content: result.aiMessage || `I've mapped ${result.plan.screens.filter((item) => item.kind === 'page').length} pages from the workflow. Inspect the reasoning, adjust selection, or refine the proposal in chat.` }]);
@@ -201,6 +205,11 @@ export function InterfaceProposalReview({
     const text = !retryText && discussionSections.length
       ? `${question}\n\nAnalysis sections selected for discussion:\n${discussionSections.map(section => `## ${section.title}\n${section.content}`).join('\n\n')}`
       : question;
+    const limit = planningRefineLimitError(plan, text);
+    if (limit) {
+      setError(limit);
+      return;
+    }
     const nextMessages = [...messages, { role: 'user' as const, content: text }];
     setInputValue('');
     setDiscussionSections([]);
@@ -223,7 +232,7 @@ export function InterfaceProposalReview({
         : surface) };
       const serverSelected = nextPlan.screens.filter((surface) => surface.kind === 'page' && surface.selected).map((surface) => surface.id);
       const previouslySelected = serverSelected.filter((id) => oldPages.get(id) === true);
-      const newlySelected = serverSelected.filter((id) => !oldPages.has(id));
+      const newlySelected = rankPages(nextPlan.screens.filter((surface) => surface.kind === 'page' && surface.selected && !oldPages.has(surface.id))).map((surface) => surface.id);
       const selectedIds = [...previouslySelected, ...newlySelected].slice(0, MAX_INTERFACE_PAGES);
       nextPlan = selectInterfacePages(nextPlan, selectedIds.length ? selectedIds : [nextPlan.screens.find((surface) => surface.kind === 'page')!.id]);
       setPlan(nextPlan);
@@ -315,13 +324,13 @@ export function InterfaceProposalReview({
               <p className="font-semibold">Specs were condensed to fit the planning budget. Confirm details from these sections before generating.</p>
               {contextReport.condensed.length > 0 && <><p className="mt-2 font-medium">Condensed</p><ul className="list-disc pl-4">{contextReport.condensed.map((name) => <li key={name}>{name}</li>)}</ul></>}
               {contextReport.dropped.length > 0 && <><p className="mt-2 font-medium">Headings only</p><ul className="list-disc pl-4">{contextReport.dropped.map((name) => <li key={name}>{name}</li>)}</ul></>}
-              <details className="mt-2"><summary className="cursor-pointer select-none">Inspect the context sent</summary><pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-sans">{plan?.workflow.context || context}</pre></details>
+              {!!contextSections?.length && <details className="mt-2"><summary className="cursor-pointer select-none">Show the Specs sent to Claude</summary><div className="mt-2 max-h-48 space-y-2 overflow-auto">{contextSections.map((section, index) => <div key={`${section.label}-${index}`}><p className="font-medium">{section.label}{section.condensed ? ' · condensed' : section.omitted ? ' · heading only' : ''}</p>{section.content && <p className="whitespace-pre-wrap opacity-80">{section.content}</p>}</div>)}</div></details>}
             </section>}
             {(plan?.workflow.context || context).startsWith(CONTEXT_EXCERPT_MARKER) && <section role="note" aria-label="Specs context excerpt warning" className="mb-4 rounded-lg border border-amber-300/70 bg-amber-50/70 p-3 text-xs text-amber-950 dark:bg-amber-950/20 dark:text-amber-100">
               <p className="font-semibold">Specs context was excerpted to fit the planning budget. Missing details may affect coverage; assumptions are not verified requirements.</p>
               <details className="mt-2"><summary className="cursor-pointer select-none">Inspect the context excerpt sent</summary><pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap font-sans">{plan?.workflow.context || context}</pre></details>
             </section>}
-            {(generationFeedback.length > 0 || apiWarnings.length > 0 || inspectInterfacePlan(plan).warnings.length > 0) && <section aria-label="Coverage warnings" className="mb-4 rounded-lg border border-amber-300/70 bg-amber-50/70 p-3 text-xs text-amber-950 dark:bg-amber-950/20 dark:text-amber-100"><h2 className="mb-1 font-semibold">Review notes</h2><ul className="list-disc space-y-1 pl-4">{[...generationFeedback, ...apiWarnings, ...inspectInterfacePlan(plan).warnings].map((warning, index) => <li key={`${warning}-${index}`}>{warning}</li>)}</ul></section>}
+            {(generationFeedback.length > 0 || apiWarnings.length > 0 || inspectInterfacePlan(plan).warnings.length > 0) && <section aria-label="Coverage warnings" className="mb-4 rounded-lg border border-amber-300/70 bg-amber-50/70 p-3 text-xs text-amber-950 dark:bg-amber-950/20 dark:text-amber-100"><h2 className="mb-1 font-semibold">Review notes</h2><ul className="list-disc space-y-1 pl-4">{Array.from(new Set([...generationFeedback, ...apiWarnings, ...inspectInterfacePlan(plan).warnings])).map((warning) => <li key={warning}>{warning}</li>)}</ul></section>}
             <TabsContent value="analysis" className="mt-0">
               <AnalysisSection title="Proposal Summary" disabled={status !== 'ready'} onDiscuss={() => addSectionToChat('Proposal Summary', plan.summary)}>
                 <p className="mt-1 text-sm text-muted-foreground">{plan.summary}</p>
@@ -338,7 +347,7 @@ export function InterfaceProposalReview({
             </TabsContent>
             <TabsContent value="mocks" className="mt-0">
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-              {plan.screens.filter((surface) => surface.kind === 'page').map((page) => {
+              {rankPages(plan.screens.filter((surface) => surface.kind === 'page')).map((page) => {
                 const preview = previews.find((item) => item.id === page.id);
                 const pageDisabled = !page.selected && selectedPages.length >= MAX_INTERFACE_PAGES;
                 return <article key={page.id} className={`rounded-xl border-2 bg-card p-3 transition-colors ${page.selected ? 'border-violet-500 shadow-sm' : 'border-border opacity-75'}`}>
@@ -347,7 +356,7 @@ export function InterfaceProposalReview({
                   </div>
                   <div className="flex items-start gap-2">
                     <Checkbox checked={page.selected} disabled={pageDisabled} onCheckedChange={() => togglePage(page.id)} className="mt-0.5 flex-shrink-0 data-[state=checked]:border-violet-600 data-[state=checked]:bg-violet-600" aria-label={`Include ${page.name}`} />
-                    <div className="min-w-0 flex-1"><h3 className="truncate text-xs font-semibold text-foreground">{page.name}</h3><p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{page.description}</p><p className="mt-1 text-[10px] text-muted-foreground">Actor: {page.actor} · {page.origin}</p></div>
+                    <div className="min-w-0 flex-1"><h3 className="truncate text-xs font-semibold text-foreground">{page.name}</h3><p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{page.description}</p><p className="mt-1 text-[10px] text-muted-foreground">Actor: {page.actor} · {page.origin}</p>{page.priority && <p className="mt-1 text-[10px] text-muted-foreground"><span className="font-medium text-foreground">{PRIORITY_LABEL[page.priority]}</span>{page.priorityReason ? ` · ${page.priorityReason}` : ''}</p>}</div>
                   </div>
                   <Details surface={page} plan={plan} />
                 </article>;

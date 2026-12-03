@@ -497,7 +497,8 @@ function takeCancelRefund(userIdentifier: string): boolean {
 
 /**
  * Give back the credit `requireCredits` took, at most once, only when no Claude response was
- * billed: the upstream call failed or was aborted, or a cancelled job never reached Claude.
+ * billed: the upstream call failed or was aborted, a cancelled job never reached Claude, or the request
+ * was rejected (validation, size limits) before any Claude call.
  * Output we reject after Claude replied (truncated, invalid JSON, coverage errors) stays charged.
  */
 export async function refundDeductedCredit(
@@ -512,7 +513,7 @@ export async function refundDeductedCredit(
     // A long-running call stopped late has probably been billed upstream already.
     if (opts.inFlightSince !== undefined && (opts.cancelledAt ?? Date.now()) - opts.inFlightSince >= CANCEL_REFUND_WINDOW_MS) return;
     if (!takeCancelRefund(d.userIdentifier)) return;
-  } else if (!b.attempted) {
+  } else if (!b.attempted && !b.rejectedBeforeCall) {
     return;
   }
   d.refunded = true;
