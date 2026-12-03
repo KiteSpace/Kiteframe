@@ -2282,7 +2282,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
           if (!result.ok) {
             const fin = tryFinalizeFailure(job.id, result.error || 'AI request failed', result.status);
-            if (fin.ok && fin.reservedAmount > 0) {
+            if (fin.ok && result.refused) {
+              // Claude replied (a refusal), so it's charged, as on /api/ai/chat.
+              await deductCreditsAfterSuccess({ ...precheck, reservedAmount: fin.reservedAmount }).catch((e) => {
+                console.error('Refusal deduction error:', e);
+                if (fin.reservedAmount > 0) creditService.releaseReservation(precheck.userIdentifier, fin.reservedAmount);
+              });
+            } else if (fin.ok && fin.reservedAmount > 0) {
               creditService.releaseReservation(precheck.userIdentifier, fin.reservedAmount);
             }
             return;
@@ -3522,9 +3528,10 @@ Only include screens that need changes. "modify" requires both description and d
         return res.status(400).json({ error: 'Only Claude models are supported.' });
       }
 
-      const testApiKey = (typeof apiKey === 'string' ? apiKey.trim() : '') || process.env.ANTHROPIC_API_KEY;
+      // Tests the user's own key; the server key is never used here.
+      const testApiKey = typeof apiKey === 'string' ? apiKey.trim() : '';
       if (!testApiKey) {
-        return res.status(500).json({ error: 'Anthropic API key not configured on server' });
+        return res.status(400).json({ error: 'Enter your Anthropic API key to test it.' });
       }
       if (!/^[\x20-\x7E]*$/.test(testApiKey)) {
         return res.status(400).json({

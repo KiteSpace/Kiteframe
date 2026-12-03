@@ -1,4 +1,5 @@
 import type { AiClient, AiRequest, AiResponse, AiMessage } from './types';
+import { currentModelId } from './retiredModels';
 import { supportsVision } from './types';
 import { operationForSignal, getOperations } from './backgroundOperations';
 
@@ -170,7 +171,7 @@ export class OpenAICompatClient implements AiClient {
       try {
         const settings = JSON.parse(savedSettings);
         if (!req.model && typeof settings.model === 'string' && settings.model.startsWith('claude-')) {
-          currentModel = settings.model;
+          currentModel = currentModelId(settings.model);
         }
         apiKey = settings.apiKey;
       } catch (e) {

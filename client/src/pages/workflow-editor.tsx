@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
+import { currentModelId } from '@/ai/retiredModels';
 import { findFreeRect, resolveMockSource, decodeSvgDataUrl, encodeSvgDataUrl, withId, withoutId, MOCK_NODE_WIDTH, MOCK_NODE_HEIGHT } from "@/lib/mockPlacement";
 import { useRetainedAiState } from '@/ai/useBackgroundOperation';
 import { runBackgroundOperation, retainedCell, failOperation } from '@/ai/backgroundOperations';
@@ -18394,6 +18395,11 @@ export default function WorkflowEditor() {
         if (settings.model && (settings.model.includes('gpt') || settings.model.includes('gpt-5'))) {
           settings.model = 'claude-sonnet-5-5';
           settings.provider = 'anthropic';
+          localStorage.setItem("ai_settings", JSON.stringify(settings));
+        }
+        // Migrate retired Claude model IDs (Sonnet 4.5, Opus 4.5, ...) to their replacements
+        if (typeof settings.model === "string" && currentModelId(settings.model) !== settings.model) {
+          settings.model = currentModelId(settings.model);
           localStorage.setItem("ai_settings", JSON.stringify(settings));
         }
         if (typeof settings.model === "string" && settings.model.startsWith("claude-")) {

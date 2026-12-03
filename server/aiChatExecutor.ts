@@ -4,6 +4,8 @@ import { SONNET_MODEL, HAIKU_MODEL, REFUSAL_ERROR, isCurrentGenModel, isRefusal,
 
 export interface AiChatExecResult {
   ok: boolean;
+  /** Claude replied with `stop_reason: "refusal"`: billed like any other reply. */
+  refused?: boolean;
   status: number;
   text?: string;
   json?: any;
@@ -45,6 +47,7 @@ const V2_ONLY_MODELS = new Set(
 
 const SERVER_KEY_MODELS = new Set(Object.values(TASK_TYPE_MODELS).map((p) => p.model));
 const MAX_OUTPUT_TOKENS = 16000;
+const MIN_THINKING_MAX_TOKENS = 2048;
 
 function clampMaxTokens(value: unknown, fallback: number): number {
   const n = Number(value);
@@ -163,10 +166,17 @@ export async function executeAiChat(
 
     let resolvedModel = model;
     let resolvedProvider = provider;
+    const knownTaskType = typeof taskType === 'string' && Object.hasOwn(TASK_TYPE_MODELS, taskType);
 
-    if (taskType && TASK_TYPE_MODELS[taskType]) {
+    // Credits are priced per task type, so a client on the server key never picks the model:
+    // known task types get their policy model, anything else (none, unknown, mis-cased) gets Haiku.
+    if (!internal && !clientApiKey && !knownTaskType) {
+      resolvedModel = HAIKU_MODEL;
+      resolvedProvider = 'anthropic';
+    }
+
+    if (knownTaskType) {
       const policy = TASK_TYPE_MODELS[taskType];
-      // Credits are priced per task type, so a client may only pick the model when it pays with its own key.
       if (!policy.allowUserOverride || !model || !clientApiKey) {
         resolvedModel = policy.model;
         resolvedProvider = policy.provider;
@@ -259,13 +269,16 @@ export async function executeAiChat(
       return true;
     });
     const systemPrompt = systemParts.join('\n\n');
+    // The *_v2 tiers were tuned with adaptive thinking; everything else keeps the old no-thinking behaviour.
+    const thinkingParams = typeof taskType === 'string' && taskType.endsWith('_v2') ? {} : noUpfrontThinking(activeModel);
+    // Opus 5.5 always thinks (and *_v2 tiers think by default); thinking counts against max_tokens.
+    const thinks = isCurrentGenModel(activeModel) && !(Object.keys(thinkingParams).length > 0);
     requestBody = {
       model: activeModel,
-      max_tokens: clampMaxTokens(maxTokens, 1024),
+      max_tokens: thinks ? Math.max(clampMaxTokens(maxTokens, 1024), MIN_THINKING_MAX_TOKENS) : clampMaxTokens(maxTokens, 1024),
       // Only trusted server routes (which pass `internal`) may set temperature; 5-series models reject it.
       ...(internal && !isCurrentGenModel(activeModel) && typeof temperature === 'number' && temperature >= 0 && temperature <= 1 ? { temperature } : {}),
-      // The *_v2 tiers were tuned with adaptive thinking; everything else keeps the old no-thinking behaviour.
-      ...(typeof taskType === 'string' && taskType.endsWith('_v2') ? {} : noUpfrontThinking(activeModel)),
+      ...thinkingParams,
       ...(systemPrompt ? { system: systemPrompt } : {}),
       messages: anthropicMessages,
     };
@@ -318,9 +331,12 @@ export async function executeAiChat(
 
     const json = await response.json();
     if (isRefusal(json)) {
-      return { ok: false, status: 422, error: REFUSAL_ERROR, json, activeProvider, activeModel };
+      return { ok: false, refused: true, status: 422, error: REFUSAL_ERROR, json, activeProvider, activeModel };
     }
     const text = responseText(json);
+    if (!internal && !text && json?.stop_reason === 'max_tokens') {
+      return { ok: false, status: 502, error: 'The model ran out of output tokens before replying. Try again with a higher max_tokens.', json, activeProvider, activeModel };
+    }
 
     return {
       ok: true,

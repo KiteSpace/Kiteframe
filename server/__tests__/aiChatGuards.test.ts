@@ -39,10 +39,29 @@ describe('executeAiChat client guards', () => {
     expect(JSON.parse(String(fetchSpy.mock.calls[0][1]?.body)).model).toBe('claude-haiku-4-5-20251001');
   });
 
+  it('forces Haiku on the server key for missing, unknown or mis-cased task types', async () => {
+    vi.stubEnv('ANTHROPIC_API_KEY', 'server-test-key');
+    for (const taskType of [undefined, 'nope', 'General_Chat', 'general_chat ', 'general_chat\n', 'constructor', '__proto__']) {
+      fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ content: [{ type: 'text', text: 'ok' }] }), { status: 200 }));
+      const r = await executeAiChat({ provider: 'anthropic', taskType, model: 'claude-sonnet-5-5', messages });
+      expect(r).toMatchObject({ ok: true, activeModel: 'claude-haiku-4-5-20251001' });
+    }
+    vi.unstubAllEnvs();
+  });
+
+  it('gives always-thinking models room to think and reports an empty max_tokens stop as an error', async () => {
+    fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ stop_reason: 'max_tokens', content: [{ type: 'thinking', thinking: '' }] }), { status: 200 }));
+    const r = await executeAiChat({ provider: 'anthropic', taskType: 'general_chat', model: 'claude-opus-5-5', apiKey: 'test-only-key', maxTokens: 300, messages });
+    const sent = JSON.parse(String(fetchSpy.mock.calls[0][1]?.body));
+    expect(sent.max_tokens).toBe(2048);
+    expect(sent).not.toHaveProperty('thinking');
+    expect(r).toMatchObject({ ok: false, status: 502 });
+  });
+
   it('turns a refusal stop reason into an error instead of empty text', async () => {
     fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ stop_reason: 'refusal', content: [] }), { status: 200 }));
     const r = await executeAiChat({ provider: 'anthropic', taskType: 'general_chat', apiKey: 'test-only-key', messages });
-    expect(r).toMatchObject({ ok: false, status: 422, error: 'Claude declined this request. Try rephrasing it.' });
+    expect(r).toMatchObject({ ok: false, refused: true, status: 422, error: 'Claude declined this request. Try rephrasing it.' });
   });
 
   it('keeps temperature for Haiku 4.5 and leaves thinking unset', async () => {

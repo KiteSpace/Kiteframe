@@ -27,7 +27,7 @@ const CREDIT_COSTS: Record<CreditCostType, number> = {
 };
 
 export function getCreditCost(taskType?: string): number {
-  if (!taskType) return 1;
+  if (typeof taskType !== 'string' || !Object.hasOwn(CREDIT_COSTS, taskType)) return 1;
   return CREDIT_COSTS[taskType as CreditCostType] || 1;
 }
 
