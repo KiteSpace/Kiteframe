@@ -41,14 +41,14 @@ describe('runDesignModel', () => {
     maxTokens: 1000,
   };
 
-  it('legacy path prefills and joins the system prompt', async () => {
-    executeAiChat.mockResolvedValue({ ok: true, status: 200, text: '"type":"message","text":"ok"}', json: { stop_reason: 'end_turn' }, activeModel: 'm' });
+  it('legacy path ends on a user turn (current models reject prefill) and joins the system prompt', async () => {
+    executeAiChat.mockResolvedValue({ ok: true, status: 200, text: '{"type":"message","text":"ok"}', json: { stop_reason: 'end_turn' }, activeModel: 'm' });
     const r = await runDesignModel({ ...base, v2: false });
     expect(r.ok && r.value).toEqual({ type: 'message', text: 'ok' });
     const [body, , internal] = executeAiChat.mock.calls[0];
     expect(body.taskType).toBe('design');
-    expect(body.messages.at(-1)).toEqual({ role: 'assistant', content: '{' });
-    expect(internal).toEqual({ systemPrompt: 'STATIC CATALOG\n\nVISION EXT', rawUserText: true });
+    expect(body.messages.at(-1).role).toBe('user');
+    expect(internal).toEqual({ systemPrompt: `STATIC CATALOG\n\nVISION EXT\n\n${DESIGN_JSON_ONLY_RULE}`, rawUserText: true });
   });
 
   it('v2 path ends on a user turn and sends cached system blocks', async () => {

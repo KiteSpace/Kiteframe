@@ -123,7 +123,7 @@ function buildDesignApp() {
       const maxTokens = isWorkflowGeneration ? 24000 : 16000;
       const result = await executeAiChat({
         provider: 'anthropic',
-        model: 'claude-sonnet-4-5-20250929',
+        model: 'claude-sonnet-5-5',
         maxTokens,
         messages: [
           { role: 'system', content: 'SYSTEM' },

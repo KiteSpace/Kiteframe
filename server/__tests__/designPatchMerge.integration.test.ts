@@ -66,12 +66,10 @@ function makeTwoScreenCraftState() {
 /**
  * Build the mock AI text for a patch response.
  *
- * The route prepends '{' before calling JSON.parse, so the text returned by
- * the mock must be the JSON body WITHOUT the opening '{'.
+ * The route no longer prefills, so the reply is the whole JSON object.
  */
 function makePatchText(nodes: Record<string, unknown>): string {
-  const full = JSON.stringify({ type: 'patch', nodes });
-  return full.slice(1); // strip leading '{'
+  return JSON.stringify({ type: 'patch', nodes });
 }
 
 // ---------------------------------------------------------------------------

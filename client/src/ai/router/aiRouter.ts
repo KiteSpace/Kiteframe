@@ -1,4 +1,5 @@
 import type { AiClient, AiMessage } from '../types';
+import { currentModelId } from '../retiredModels';
 import { supportsVision } from '../types';
 import type { 
   TaskType, 
@@ -31,8 +32,8 @@ function getUserSettings(): { provider: string; model: string } | null {
       return {
         provider: 'anthropic',
         model: typeof settings.model === 'string' && settings.model.startsWith('claude-')
-          ? settings.model
-          : 'claude-sonnet-4-5-20250929',
+          ? currentModelId(settings.model)
+          : 'claude-sonnet-5-5',
       };
     }
   } catch (e) {

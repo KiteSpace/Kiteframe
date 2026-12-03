@@ -1,4 +1,5 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
+import { currentModelId } from '@/ai/retiredModels';
 import { useParams, useLocation } from 'wouter';
 import { useQuery } from '@tanstack/react-query';
 import { KiteFrameCanvas } from '../lib/kiteframe/components/KiteFrameCanvas';
@@ -93,12 +94,12 @@ export default function ViewOnlyViewer() {
   const createAiClient = useCallback(() => {
     const savedSettings = localStorage.getItem('ai_settings');
     let baseURL = '/api/ai';
-    let defaultModel = 'claude-sonnet-4-5-20250929';
+    let defaultModel = 'claude-sonnet-5-5';
 
     if (savedSettings) {
       try {
         const settings = JSON.parse(savedSettings);
-        if (typeof settings.model === 'string' && settings.model.startsWith('claude-')) defaultModel = settings.model;
+        if (typeof settings.model === 'string' && settings.model.startsWith('claude-')) defaultModel = currentModelId(settings.model);
       } catch {
         // Ignore parse errors
       }

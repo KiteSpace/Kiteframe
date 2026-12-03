@@ -1,8 +1,11 @@
 import { sanitizeAiPrompt, MAX_AI_PROMPT_CHARS } from "./utils/sanitize";
 import { markAiAttempt, markAiSettled, type AiBilling } from './aiBillingContext';
+import { SONNET_MODEL, HAIKU_MODEL, REFUSAL_ERROR, isCurrentGenModel, isRefusal, noUpfrontThinking, replaceRetiredModel, responseText } from './lib/claudeModels';
 
 export interface AiChatExecResult {
   ok: boolean;
+  /** Claude replied with `stop_reason: "refusal"`: billed like any other reply. */
+  refused?: boolean;
   status: number;
   text?: string;
   json?: any;
@@ -13,22 +16,22 @@ export interface AiChatExecResult {
 }
 
 const TASK_TYPE_MODELS: Record<string, { model: string; provider: string; allowUserOverride: boolean }> = {
-  workflow_reasoning: { model: 'claude-sonnet-4-5-20250929', provider: 'anthropic', allowUserOverride: false },
-  workflow_experiments: { model: 'claude-sonnet-4-5-20250929', provider: 'anthropic', allowUserOverride: false },
-  workflow_edit: { model: 'claude-sonnet-4-5-20250929', provider: 'anthropic', allowUserOverride: false },
-  workflow_generate: { model: 'claude-sonnet-4-5-20250929', provider: 'anthropic', allowUserOverride: false },
-  workflow_advise: { model: 'claude-haiku-4-5-20251001', provider: 'anthropic', allowUserOverride: true },
-  prd_generation: { model: 'claude-sonnet-4-5-20250929', provider: 'anthropic', allowUserOverride: false },
-  vision_ingestion: { model: 'claude-sonnet-4-5-20250929', provider: 'anthropic', allowUserOverride: false },
-  general_chat: { model: 'claude-haiku-4-5-20251001', provider: 'anthropic', allowUserOverride: true },
-  wireframe: { model: 'claude-sonnet-4-5-20250929', provider: 'anthropic', allowUserOverride: false },
-  // Design + planner. The *_v2 tiers run behind the design_ai_v2 flag; they reject assistant prefill.
-  design: { model: 'claude-sonnet-4-5-20250929', provider: 'anthropic', allowUserOverride: false },
-  design_v2: { model: 'claude-sonnet-5-5', provider: 'anthropic', allowUserOverride: false },
-  interface_planning: { model: 'claude-sonnet-4-5-20250929', provider: 'anthropic', allowUserOverride: false },
-  interface_planning_v2: { model: 'claude-sonnet-5-5', provider: 'anthropic', allowUserOverride: false },
+  workflow_reasoning: { model: SONNET_MODEL, provider: 'anthropic', allowUserOverride: false },
+  workflow_experiments: { model: SONNET_MODEL, provider: 'anthropic', allowUserOverride: false },
+  workflow_edit: { model: SONNET_MODEL, provider: 'anthropic', allowUserOverride: false },
+  workflow_generate: { model: SONNET_MODEL, provider: 'anthropic', allowUserOverride: false },
+  workflow_advise: { model: HAIKU_MODEL, provider: 'anthropic', allowUserOverride: true },
+  prd_generation: { model: SONNET_MODEL, provider: 'anthropic', allowUserOverride: false },
+  vision_ingestion: { model: SONNET_MODEL, provider: 'anthropic', allowUserOverride: false },
+  general_chat: { model: HAIKU_MODEL, provider: 'anthropic', allowUserOverride: true },
+  wireframe: { model: SONNET_MODEL, provider: 'anthropic', allowUserOverride: false },
+  // Design + planner. The *_v2 tiers run behind the design_ai_v2 flag (cached prompt, adaptive thinking).
+  design: { model: SONNET_MODEL, provider: 'anthropic', allowUserOverride: false },
+  design_v2: { model: SONNET_MODEL, provider: 'anthropic', allowUserOverride: false },
+  interface_planning: { model: SONNET_MODEL, provider: 'anthropic', allowUserOverride: false },
+  interface_planning_v2: { model: SONNET_MODEL, provider: 'anthropic', allowUserOverride: false },
   // Condenses over-budget Specs sections for the planner.
-  spec_summary: { model: 'claude-haiku-4-5-20251001', provider: 'anthropic', allowUserOverride: false },
+  spec_summary: { model: HAIKU_MODEL, provider: 'anthropic', allowUserOverride: false },
 };
 
 /** Task types only server routes may use; `/api/ai/chat` rejects them (they pick flagged models). */
@@ -44,6 +47,7 @@ const V2_ONLY_MODELS = new Set(
 
 const SERVER_KEY_MODELS = new Set(Object.values(TASK_TYPE_MODELS).map((p) => p.model));
 const MAX_OUTPUT_TOKENS = 16000;
+const MIN_THINKING_MAX_TOKENS = 2048;
 
 function clampMaxTokens(value: unknown, fallback: number): number {
   const n = Number(value);
@@ -149,7 +153,8 @@ export async function executeAiChat(
   billing?: AiBilling,
 ): Promise<AiChatExecResult> {
   try {
-    const { model, temperature, maxTokens, provider, apiKey: clientApiKey, taskType } = body;
+    const { temperature, maxTokens, provider, apiKey: clientApiKey, taskType } = body;
+    const model = replaceRetiredModel(body.model);
 
     // Client bodies (no `internal`) can't pick server-only task types or the flagged models.
     if (!internal && ((taskType !== undefined && typeof taskType !== 'string') || INTERNAL_ONLY_TASK_TYPES.has(taskType))) {
@@ -161,15 +166,23 @@ export async function executeAiChat(
 
     let resolvedModel = model;
     let resolvedProvider = provider;
+    const knownTaskType = typeof taskType === 'string' && Object.hasOwn(TASK_TYPE_MODELS, taskType);
 
-    if (taskType && TASK_TYPE_MODELS[taskType]) {
+    // Credits are priced per task type, so a client on the server key never picks the model:
+    // known task types get their policy model, anything else (none, unknown, mis-cased) gets Haiku.
+    if (!internal && !clientApiKey && !knownTaskType) {
+      resolvedModel = HAIKU_MODEL;
+      resolvedProvider = 'anthropic';
+    }
+
+    if (knownTaskType) {
       const policy = TASK_TYPE_MODELS[taskType];
-      if (!policy.allowUserOverride || !model) {
+      if (!policy.allowUserOverride || !model || !clientApiKey) {
         resolvedModel = policy.model;
         resolvedProvider = policy.provider;
       }
       if (taskType === 'workflow_generate' && isSimpleWorkflowPrompt(body.messages || [])) {
-        resolvedModel = 'claude-haiku-4-5-20251001';
+        resolvedModel = HAIKU_MODEL;
         resolvedProvider = 'anthropic';
       }
     }
@@ -207,7 +220,7 @@ export async function executeAiChat(
     let activeApiKey = clientApiKey;
     let activeModel = resolvedModel || model;
     if (!clientApiKey && (resolvedProvider || provider || 'anthropic') === 'anthropic' && activeModel && !SERVER_KEY_MODELS.has(activeModel)) {
-      activeModel = 'claude-haiku-4-5-20251001';
+      activeModel = HAIKU_MODEL;
     }
 
     if (!activeProvider) {
@@ -256,11 +269,16 @@ export async function executeAiChat(
       return true;
     });
     const systemPrompt = systemParts.join('\n\n');
+    // The *_v2 tiers were tuned with adaptive thinking; everything else keeps the old no-thinking behaviour.
+    const thinkingParams = typeof taskType === 'string' && taskType.endsWith('_v2') ? {} : noUpfrontThinking(activeModel);
+    // Opus 5.5 always thinks (and *_v2 tiers think by default); thinking counts against max_tokens.
+    const thinks = isCurrentGenModel(activeModel) && !(Object.keys(thinkingParams).length > 0);
     requestBody = {
       model: activeModel,
-      max_tokens: clampMaxTokens(maxTokens, 1024),
-      // Only trusted server routes (which pass `internal`) may set temperature.
-      ...(internal && typeof temperature === 'number' && temperature >= 0 && temperature <= 1 ? { temperature } : {}),
+      max_tokens: thinks ? Math.max(clampMaxTokens(maxTokens, 1024), MIN_THINKING_MAX_TOKENS) : clampMaxTokens(maxTokens, 1024),
+      // Only trusted server routes (which pass `internal`) may set temperature; 5-series models reject it.
+      ...(internal && !isCurrentGenModel(activeModel) && typeof temperature === 'number' && temperature >= 0 && temperature <= 1 ? { temperature } : {}),
+      ...thinkingParams,
       ...(systemPrompt ? { system: systemPrompt } : {}),
       messages: anthropicMessages,
     };
@@ -312,15 +330,18 @@ export async function executeAiChat(
     }
 
     const json = await response.json();
-    let responseText = '';
-    responseText = Array.isArray(json.content)
-      ? json.content.filter((b: any) => b?.type === 'text').map((b: any) => b.text || '').join('')
-      : '';
+    if (isRefusal(json)) {
+      return { ok: false, refused: true, status: 422, error: REFUSAL_ERROR, json, activeProvider, activeModel };
+    }
+    const text = responseText(json);
+    if (!internal && !text && json?.stop_reason === 'max_tokens') {
+      return { ok: false, status: 502, error: 'The model ran out of output tokens before replying. Try again with a higher max_tokens.', json, activeProvider, activeModel };
+    }
 
     return {
       ok: true,
       status: 200,
-      text: responseText,
+      text,
       json,
       activeProvider,
       activeModel,

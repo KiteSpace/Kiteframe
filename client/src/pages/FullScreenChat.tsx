@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useMemo } from 'react';
+import { currentModelId } from '@/ai/retiredModels';
 import { useLocation, useSearch } from 'wouter';
 import { usePromptContextStore } from '@/contexts/PromptContextStore';
 import { Sparkles, ArrowLeft } from 'lucide-react';
@@ -15,13 +16,13 @@ export default function FullScreenChat() {
   const aiClient = useMemo(() => {
     let baseURL = "/api/ai";
     const savedSettings = localStorage.getItem("ai_settings");
-    let defaultModel = "claude-sonnet-4-5-20250929";
+    let defaultModel = "claude-sonnet-5-5";
 
     if (savedSettings) {
       try {
         const settings = JSON.parse(savedSettings);
         if (typeof settings.model === "string" && settings.model.startsWith("claude-")) {
-          defaultModel = settings.model;
+          defaultModel = currentModelId(settings.model);
         }
       } catch (e) {
         console.warn("Failed to parse saved AI settings");
